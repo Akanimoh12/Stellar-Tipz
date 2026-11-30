@@ -52,6 +52,33 @@
   }
 }
 
+// Reduced-motion overrides are shared by the OS-level media query and the
+// in-app preference (`[data-reduced-motion="true"]` on <html>) so both are
+// honoured identically. Reduced motion means *reduced*, not removed: state
+// changes still render, they simply stop moving.
+@mixin st-reduced-motion-suppression {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  scroll-behavior: auto !important;
+  transition-delay: 0ms !important;
+  transition-duration: 0.001ms !important;
+}
+
+// Loading spinners are the state change, so they keep a slow stepped rotation
+// instead of disappearing.
+@mixin st-essential-motion-preserved {
+  animation-duration: 1.5s !important;
+  animation-iteration-count: infinite !important;
+  animation-timing-function: steps(8, end) !important;
+  transition: none !important;
+}
+
+// Skeletons fall back to a static block: the loading state stays visible.
+@mixin st-static-skeleton {
+  animation: none !important;
+  background-size: 100% 100% !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html:focus-within {
     scroll-behavior: auto !important;
@@ -60,29 +87,122 @@
   *,
   *::before,
   *::after {
-    animation-duration: 0.001ms !important;
-    animation-iteration-count: 1 !important;
-    scroll-behavior: auto !important;
-    transition-delay: 0ms !important;
-    transition-duration: 0.001ms !important;
+    @include st-reduced-motion-suppression;
   }
 
   .animate-spin,
   [data-essential-motion="loading"],
   [data-essential-motion="loading"] * {
-    animation-duration: 1.5s !important;
-    animation-iteration-count: infinite !important;
-    animation-timing-function: steps(8, end) !important;
-    transition: none !important;
+    @include st-essential-motion-preserved;
   }
 
   .st-skeleton {
-    animation: none !important;
-    background-size: 100% 100% !important;
+    @include st-static-skeleton;
+  }
+}
+
+// In-app preference ("Reduce motion: always" in settings). The attribute is
+// mirrored onto <html> by useReducedMotion.
+[data-reduced-motion="true"] {
+  scroll-behavior: auto !important;
+
+  &,
+  & *,
+  & *::before,
+  & *::after {
+    @include st-reduced-motion-suppression;
+  }
+
+  .animate-spin,
+  [data-essential-motion="loading"],
+  [data-essential-motion="loading"] * {
+    @include st-essential-motion-preserved;
+  }
+
+  .st-skeleton {
+    @include st-static-skeleton;
   }
 }
 
 @layer utilities {
+  [dir="rtl"] .text-left {
+    text-align: right;
+  }
+
+  [dir="rtl"] .text-right {
+    text-align: left;
+  }
+
+  [dir="rtl"] .ml-auto {
+    margin-left: 0;
+    margin-right: auto;
+  }
+
+  [dir="rtl"] .mr-auto {
+    margin-right: 0;
+    margin-left: auto;
+  }
+
+  [dir="rtl"] .left-0 {
+    left: auto;
+    right: 0;
+  }
+
+  [dir="rtl"] .right-0 {
+    right: auto;
+    left: 0;
+  }
+
+  [dir="rtl"] .left-6 {
+    left: auto;
+    right: 1.5rem;
+  }
+
+  [dir="rtl"] .right-3 {
+    right: auto;
+    left: 0.75rem;
+  }
+
+  [dir="rtl"] .right-4 {
+    right: auto;
+    left: 1rem;
+  }
+
+  [dir="rtl"] .right-6 {
+    right: auto;
+    left: 1.5rem;
+  }
+
+  [dir="rtl"] .left-full {
+    left: auto;
+    right: 100%;
+  }
+
+  [dir="rtl"] .right-full {
+    right: auto;
+    left: 100%;
+  }
+
+  [dir="rtl"] .border-l-3 {
+    border-left-width: 0;
+    border-right-width: 3px;
+  }
+
+  [dir="rtl"] .border-r-3 {
+    border-right-width: 0;
+    border-left-width: 3px;
+  }
+
+  [dir="rtl"] .\-right-1 {
+    right: auto;
+    left: -0.25rem;
+  }
+
+  [dir="rtl"] .\-right-2 {
+    right: auto;
+    left: -0.5rem;
+  }
+
   /* Hide scrollbar while keeping scroll functionality */
   .no-scrollbar {
     -ms-overflow-style: none;

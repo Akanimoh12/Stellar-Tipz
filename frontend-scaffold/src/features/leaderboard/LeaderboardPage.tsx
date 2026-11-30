@@ -7,21 +7,22 @@ import AmountDisplay from "../../components/shared/AmountDisplay";
 import CreditBadge from "../../components/shared/CreditBadge";
 import ErrorState from "../../components/shared/ErrorState";
 import PullToRefresh from "../../components/shared/PullToRefresh";
+import PrefetchLink from "../../components/shared/PrefetchLink";
 import Avatar from "../../components/ui/Avatar";
 import Card from "../../components/ui/Card";
+import VirtualizedList from "../../components/ui/VirtualizedList";
 import { categorizeError } from "@/helpers/error";
 import { useI18n } from "@/i18n";
 import { useLeaderboard } from "@/hooks/useLeaderboard";
-import { usePageTitle } from "@/hooks/usePageTitle";
+import { usePageMeta } from "@/hooks/usePageMeta";
 import LeaderboardSkeleton from "./LeaderboardSkeleton";
-import LeaderboardTable from "./LeaderboardTable";
-
-const PAGE_SIZE = 20;
+import LeaderboardFilters from "./LeaderboardFilters";
 
 const LeaderboardPage: React.FC = () => {
   const { t } = useI18n();
-  usePageTitle(t("leaderboard.title"));
+  usePageMeta({ title: t("leaderboard.title") });
 
+  const PAGE_SIZE = 20;
   const { entries, loading, hasMore, error, loadMore, refetch } =
     useLeaderboard(PAGE_SIZE);
   const observerRef = useRef<HTMLDivElement>(null);
@@ -87,7 +88,7 @@ const LeaderboardPage: React.FC = () => {
           <div className="grid gap-4 sm:grid-cols-3">
             {error ? (
               <div className="sm:col-span-3">
-                <ErrorState category={categorizeError(error).category} onRetry={refetch} />
+                <ErrorState errorData={categorizeError(error)} onRetry={refetch} />
               </div>
             ) : (
               topThree.map((entry, index) => {
@@ -111,13 +112,13 @@ const LeaderboardPage: React.FC = () => {
                       </span>
                       <CreditBadge score={entry.creditScore} showScore={false} />
                     </div>
-                    <Link to={`/@${entry.username}`} className="flex items-center gap-3">
+                    <PrefetchLink to={`/@${entry.username}`} className="flex items-center gap-3">
                       <Avatar address={entry.address} alt={entry.username} fallback={entry.username} size="lg" />
                       <div>
                         <p className="text-lg font-black uppercase truncate max-w-[120px]">{entry.username}</p>
                         <AmountDisplay amount={entry.totalTipsReceived} className="text-sm" />
                       </div>
-                    </Link>
+                    </PrefetchLink>
                   </Card>
                 );
               })
@@ -136,38 +137,47 @@ const LeaderboardPage: React.FC = () => {
               </Link>
             </div>
 
-            {remainingEntries.length > 0 ? (
-              <div className="divide-y-2 divide-black border-2 border-black" role="list">
-                {remainingEntries.map((entry, index) => (
-                  <Link
-                    key={entry.address}
-                    to={`/@${entry.username}`}
-                    className="grid gap-4 bg-white p-4 transition-colors hover:bg-yellow-50 sm:grid-cols-[72px_1fr_auto] sm:items-center"
-                    role="listitem"
-                  >
-                    <span className="text-xl font-black tabular-nums">
-                      #{index + 4}
-                    </span>
-                    <span className="flex items-center gap-3">
-                      <Avatar address={entry.address} alt={entry.username} fallback={entry.username} size="md" />
-                      <span className="min-w-0">
-                        <span className="block truncate text-base font-black uppercase">
-                          {entry.username}
+            <LeaderboardFilters entries={remainingEntries} loading={loading}>
+              {(filtered) => (
+                filtered.length > 0 ? (
+                  <VirtualizedList
+                    items={filtered}
+                    height={560}
+                    estimatedItemHeight={72}
+                    ariaLabel={t("leaderboard.fullRankings")}
+                    scrollRestoreKey="leaderboard-rankings"
+                    getItemKey={(entry) => entry.address}
+                    renderItem={(entry, index) => (
+                      <PrefetchLink
+                        to={`/@${entry.username}`}
+                        className="grid gap-4 bg-white p-4 transition-colors hover:bg-yellow-50 sm:grid-cols-[72px_1fr_auto] sm:items-center border-b-2 border-black"
+                      >
+                        <span className="text-xl font-black tabular-nums">
+                          #{index + 4}
                         </span>
-                        <AmountDisplay amount={entry.totalTipsReceived} className="text-sm" />
-                      </span>
-                    </span>
-                    <CreditBadge score={entry.creditScore} showScore />
-                  </Link>
-                ))}
-              </div>
-            ) : (
-              !error && (
-                <p className="border-2 border-dashed border-gray-300 p-6 text-center text-sm font-bold uppercase text-gray-600">
-                  {t("leaderboard.empty")}
-                </p>
-              )
-            )}
+                        <span className="flex items-center gap-3">
+                          <Avatar address={entry.address} alt={entry.username} fallback={entry.username} size="md" />
+                          <span className="min-w-0">
+                            <span className="block truncate text-base font-black uppercase">
+                              {entry.username}
+                            </span>
+                            <AmountDisplay amount={entry.totalTipsReceived} className="text-sm" />
+                          </span>
+                        </span>
+                        <CreditBadge score={entry.creditScore} showScore />
+                      </PrefetchLink>
+                    )}
+                    className="border-2 border-black"
+                  />
+                ) : (
+                  !error && (
+                    <p className="border-2 border-dashed border-gray-300 p-6 text-center text-sm font-bold uppercase text-gray-600">
+                      {t("leaderboard.empty")}
+                    </p>
+                  )
+                )
+              )}
+            </LeaderboardFilters>
 
             {loading && (
               <div className="flex items-center justify-center gap-2 p-8 text-gray-600">

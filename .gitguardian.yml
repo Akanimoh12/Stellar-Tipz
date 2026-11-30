@@ -1,0 +1,14 @@
+version: 2
+secret:
+  ignored_matches:
+    - name: stellar-test-fixture-address
+      match: GBZXN7PIRZGNMHGA7MUUUF4GTDYMLY433Y5IVRA5OVZVIVX4VQE256HG
+    - name: ci-test-jwt-secret
+      match: test-secret-key-for-ci
+    - name: ci-test-jwt-secret-testing
+      match: test-secret-key-for-testing
+    - name: ci-test-jwt-secret-vitest
+      match: test-secret-key-for-vitest
+  ignored_paths:
+    - backend/docker-compose.test.yml
+    - backend/src/modules/auth/auth.security.test.ts

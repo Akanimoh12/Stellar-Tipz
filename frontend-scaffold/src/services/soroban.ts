@@ -2,32 +2,23 @@
 // This enables Vite's tree-shaking to eliminate unused code during build.
 // Only these specific symbols are bundled, reducing Stellar SDK from ~500KB to ~150-200KB.
 import {
-  Account,              // Transaction source account
-  Address,              // Stellar address handling
   Contract,             // Soroban contract interaction
-  Memo,                 // Transaction memo
-  MemoType,             // Memo type definitions
   nativeToScVal,        // Convert JS values to Soroban format
-  Operation,            // Transaction operations
-  scValToNative,        // Convert Soroban values to JS
   SorobanRpc,           // Soroban RPC client
   TimeoutInfinite,      // Transaction timeout constant
-  Transaction,          // Transaction wrapper
   TransactionBuilder,   // Builder pattern for transactions
-  xdr,                  // XDR encoding/decoding
 } from "@stellar/stellar-sdk";
 
 import { logger } from "./logger";
 import { NetworkDetails } from "../helpers/network";
-import { stroopToXlm, mapContractResponse } from "../helpers/format";
-import { ERRORS } from "../helpers/error";
 import { LeaderboardEntry } from "../types/contract";
 import {
   buildContractCacheKey,
   contractQueryCache,
 } from "./cache";
 
-// TODO: once soroban supports estimated fees, we can fetch this
+// Soroban simulation requires a fee to build the unsigned transaction.
+// prepareTx adds the network-estimated resource fee before the transaction is signed.
 export const BASE_FEE = "100";
 export const baseFeeXlm = stroopToXlm(BASE_FEE).toString();
 
@@ -42,9 +33,21 @@ export const SendTxStatus: {
 
 export const XLM_DECIMALS = 7;
 
+
+
 /** Default TTL for leaderboard RPC cache (configurable via env). */
 export const LEADERBOARD_CACHE_TTL_MS = Number(
   import.meta.env.VITE_LEADERBOARD_CACHE_TTL_MS ?? 60_000,
+);
+
+/** Default TTL for token metadata cache (symbol, name, decimals). */
+export const TOKEN_METADATA_TTL_MS = Number(
+  import.meta.env.VITE_TOKEN_METADATA_CACHE_TTL_MS ?? 3_600_000,
+);
+
+/** Default TTL for token balance cache. */
+export const TOKEN_BALANCE_TTL_MS = Number(
+  import.meta.env.VITE_TOKEN_BALANCE_CACHE_TTL_MS ?? 30_000,
 );
 
 /** Target max time for a leaderboard batch fetch (acceptance: load < 2s). */
@@ -188,14 +191,6 @@ export const RPC_URLS: { [key: string]: string } = {
   PUBLIC: "https://soroban-rpc.mainnet.stellar.gateway.fm/",
 };
 
-// Can be used whenever you need an Address argument for a contract method
-export const accountToScVal = (account: string) =>
-  new Address(account).toScVal();
-
-// Can be used whenever you need an i128 argument for a contract method
-export const numberToI128 = (value: number | bigint): xdr.ScVal =>
-  nativeToScVal(value, { type: "i128" });
-
 // Get a server configured for a specific network
 export const getServer = (networkDetails: NetworkDetails) => {
   // Check for environment variable override first
@@ -277,6 +272,16 @@ export const simulateTx = async <ArgType>(
 
   throw new Error("cannot simulate transaction");
 };
+
+/**
+ * Simulate a contract transaction and apply the network-estimated resource fee.
+ * The returned transaction must be signed instead of the original transaction.
+ */
+export const prepareTx = (
+  tx: Transaction<Memo<MemoType>, Operation[]>,
+  server: SorobanRpc.Server,
+): Promise<Transaction<Memo<MemoType>, Operation[]>> =>
+  server.prepareTransaction(tx);
 
 // Build and submits a transaction to the Soroban RPC
 // Polls for non-pending state, returns result after status is updated
@@ -440,7 +445,7 @@ export const makePayment = async (
     tx.addMemo(Memo.text(memo));
   }
 
-  const preparedTransaction = await server.prepareTransaction(tx.build());
+  const preparedTransaction = await prepareTx(tx.build(), server);
 
   return preparedTransaction.toXDR();
 };
@@ -472,19 +477,6 @@ export const getEstimatedFee = async (
     tx.addMemo(Memo.text(memo));
   }
 
-  const raw = tx.build();
-
-  const simResponse = await server.simulateTransaction(raw);
-
-  if (SorobanRpc.Api.isSimulationError(simResponse)) {
-    throw simResponse.error;
-  }
-
-  // 'classic' tx fees are measured as the product of tx.fee * 'number of operations', In soroban contract tx,
-  // there can only be single operation in the tx, so can make simplification
-  // of total classic fees for the soroban transaction will be equal to incoming tx.fee + minResourceFee.
-  const classicFeeNum = BigInt(raw.fee || "0");
-  const minResourceFeeNum = BigInt(simResponse.minResourceFee || "0");
-  const fee = (classicFeeNum + minResourceFeeNum).toString();
-  return fee;
+  const preparedTransaction = await prepareTx(tx.build(), server);
+  return preparedTransaction.fee;
 };
