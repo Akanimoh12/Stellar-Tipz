@@ -17,6 +17,11 @@
 import { Period } from "@prisma/client";
 import { prisma } from "../../db/prisma.js";
 import { logger } from "../../common/utils/logger.js";
+import {
+  fetchOnChainBalance as fetchBalanceOnChain,
+  fetchOnChainTipTotal as fetchTipTotalOnChain,
+  fetchOnChainProfile as fetchProfileOnChain,
+} from "./onchain.service.js";
 import type {
   ReconciliationConfig,
   Discrepancy,
@@ -149,34 +154,35 @@ async function checkTipTotalDiscrepancies(
     orderBy: { id: "asc" },
   });
 
+  // Group by recipient and check totals
+  const recipientTotals = new Map<string, bigint>();
   for (const tip of sampledTips) {
+    const current = recipientTotals.get(tip.toAddress) ?? 0n;
+    recipientTotals.set(tip.toAddress, current + tip.amountStroops);
+  }
+
+  for (const [address, offChainTotal] of recipientTotals) {
     if (rpcCalls >= config.maxRpcCalls) break;
 
     try {
-      const onChainTotal = await fetchOnChainTipTotal(tip.toAddress);
+      const onChainTotal = await fetchOnChainTipTotal(address);
       rpcCalls++;
 
-      const offChainTotal = await prisma.tip.aggregate({
-        where: { toAddress: tip.toAddress },
-        _sum: { amountStroops: true },
-      });
-      const offChainValue = offChainTotal._sum.amountStroops ?? 0n;
-
-      if (onChainTotal !== offChainValue) {
+      if (onChainTotal !== offChainTotal) {
         discrepancies.push({
           type: "tip_total",
-          entityId: tip.id,
+          entityId: address,
           entityType: "tip",
           onChainValue: onChainTotal.toString(),
-          offChainValue: offChainValue.toString(),
+          offChainValue: offChainTotal.toString(),
           severity: "medium",
-          canAutoRepair: false,
-          description: `Tip total mismatch for ${tip.toAddress}`,
+          canAutoRepair: false, // Needs investigation
+          description: `Tip total mismatch for ${address}: on-chain=${onChainTotal}, off-chain=${offChainTotal}`,
           detectedAt: new Date(),
         });
       }
     } catch (error) {
-      logger.error({ tipId: tip.id, error }, "Failed to check tip total discrepancy");
+      logger.error({ address, error }, "Failed to check tip total discrepancy");
     }
   }
 
@@ -192,7 +198,7 @@ async function checkProfileFieldDiscrepancies(
   const discrepancies: Discrepancy[] = [];
   let rpcCalls = 0;
 
-  // Sample users
+  // Sample users with profiles
   const totalUsers = await prisma.user.count();
   const sampleSize = Math.ceil(totalUsers * config.samplingRate);
   const sampledUsers = await prisma.user.findMany({
@@ -207,31 +213,42 @@ async function checkProfileFieldDiscrepancies(
       const onChainProfile = await fetchOnChainProfile(user.stellarAddress);
       rpcCalls++;
 
-      if (onChainProfile) {
-        // Compare key fields
-        const fieldsToCheck = ["username", "displayName", "bio"];
-        
-        for (const field of fieldsToCheck) {
-          const onChainValue = onChainProfile[field] || null;
-          const offChainValue = user[field] || null;
+      if (!onChainProfile) continue;
 
-          if (onChainValue !== offChainValue) {
-            discrepancies.push({
-              type: "profile_field",
-              entityId: user.id,
-              entityType: "user",
-              onChainValue,
-              offChainValue,
-              severity: "low",
-              canAutoRepair: config.autoRepairEnabled,
-              description: `Profile field '${field}' mismatch`,
-              detectedAt: new Date(),
-            });
-          }
-        }
+      // Check username mismatch
+      if (onChainProfile.username && onChainProfile.username !== user.username) {
+        discrepancies.push({
+          type: "profile_field",
+          entityId: user.id,
+          entityType: "user",
+          onChainValue: onChainProfile.username,
+          offChainValue: user.username,
+          severity: "low",
+          canAutoRepair: true, // Safe to update from on-chain truth
+          description: `Username mismatch: on-chain=${onChainProfile.username}, off-chain=${user.username}`,
+          detectedAt: new Date(),
+        });
+      }
+
+      // Check display name mismatch
+      if (
+        onChainProfile.displayName &&
+        onChainProfile.displayName !== user.displayName
+      ) {
+        discrepancies.push({
+          type: "profile_field",
+          entityId: user.id,
+          entityType: "user",
+          onChainValue: onChainProfile.displayName,
+          offChainValue: user.displayName ?? "",
+          severity: "low",
+          canAutoRepair: true,
+          description: `Display name mismatch`,
+          detectedAt: new Date(),
+        });
       }
     } catch (error) {
-      logger.error({ userId: user.id, error }, "Failed to check profile field discrepancy");
+      logger.error({ userId: user.id, error }, "Failed to check profile discrepancy");
     }
   }
 
@@ -247,61 +264,60 @@ async function checkLeaderboardPositionDiscrepancies(
   const discrepancies: Discrepancy[] = [];
   let rpcCalls = 0;
 
-  const periods: Period[] = [Period.WEEKLY, Period.MONTHLY, Period.ALL_TIME];
+  // Check top N leaderboard entries
+  const topSnapshots = await prisma.leaderboardSnapshot.findMany({
+    take: 10,
+    orderBy: { rank: "asc" },
+  });
 
-  for (const period of periods) {
-    // Sample leaderboard snapshots
-    const totalSnapshots = await prisma.leaderboardSnapshot.count({
-      where: { period },
-    });
-    const sampleSize = Math.ceil(totalSnapshots * config.samplingRate);
-    const sampledSnapshots = await prisma.leaderboardSnapshot.findMany({
-      where: { period },
-      take: sampleSize,
-      include: { user: true },
-    });
+  for (const snapshot of topSnapshots) {
+    if (rpcCalls >= config.maxRpcCalls) break;
 
-    for (const snapshot of sampledSnapshots) {
-      if (rpcCalls >= config.maxRpcCalls) break;
+    try {
+      const user = await prisma.user.findUnique({
+        where: { id: snapshot.userId },
+      });
 
-      try {
-        const onChainRank = await fetchOnChainLeaderboardPosition(
-          snapshot.user.stellarAddress,
-          period,
-        );
-        rpcCalls++;
+      if (!user) continue;
 
-        if (onChainRank !== null && onChainRank !== snapshot.rank) {
-          discrepancies.push({
-            type: "leaderboard_position",
-            entityId: snapshot.id,
-            entityType: "leaderboard",
-            onChainValue: onChainRank,
-            offChainValue: snapshot.rank,
-            severity: "medium",
-            canAutoRepair: false,
-            description: `Leaderboard rank mismatch for ${period}`,
-            detectedAt: new Date(),
-          });
-        }
-      } catch (error) {
-        logger.error(
-          { snapshotId: snapshot.id, error },
-          "Failed to check leaderboard position discrepancy",
-        );
+      const onChainRank = await fetchOnChainLeaderboardPosition(
+        user.stellarAddress,
+        snapshot.period,
+      );
+      rpcCalls++;
+
+      if (onChainRank !== null && onChainRank !== snapshot.rank) {
+        discrepancies.push({
+          type: "leaderboard_position",
+          entityId: snapshot.id,
+          entityType: "leaderboard",
+          onChainValue: onChainRank.toString(),
+          offChainValue: snapshot.rank.toString(),
+          severity: "medium",
+          canAutoRepair: true, // Can recompute leaderboard
+          description: `Leaderboard rank mismatch: on-chain=${onChainRank}, off-chain=${snapshot.rank}`,
+          detectedAt: new Date(),
+        });
       }
+    } catch (error) {
+      logger.error(
+        { snapshotId: snapshot.id, error },
+        "Failed to check leaderboard discrepancy",
+      );
     }
   }
 
   return discrepancies;
 }
 
-// ── Auto-repair logic ───────────────────────────────────────────────────────
+// ── Auto-repair ───────────────────────────────────────────────────────────────
 
 /**
- * Attempts to auto-repair safe discrepancies.
+ * Auto-repairs discrepancies that are safe to fix automatically.
  */
-async function autoRepairDiscrepancies(discrepancies: Discrepancy[]): Promise<number> {
+async function autoRepairDiscrepancies(
+  discrepancies: Discrepancy[],
+): Promise<number> {
   let repairedCount = 0;
 
   for (const discrepancy of discrepancies) {
@@ -464,4 +480,135 @@ export async function triggerManualReconciliation(
 ): Promise<ReconciliationReport> {
   logger.info("Manual reconciliation triggered");
   return runReconciliation(config);
+}
+
+// ── Creator reconciliation (Issue #1613) ──────────────────────────────────────
+
+export interface ReconciliationResult {
+  address: string;
+  username?: string;
+  onChain: {
+    balance: string;
+    totalTipsReceived: string;
+    profile: any;
+  };
+  database: {
+    balance?: string;
+    totalTipsReceived?: string;
+    profile?: any;
+  };
+  discrepancies: string[];
+  timestamp: string;
+}
+
+export async function reconcileCreator(address: string): Promise<ReconciliationResult> {
+  logger.info({ address }, 'Starting reconciliation for creator');
+
+  const [onChainBalance, onChainTipTotal, onChainProfile, dbUser] = await Promise.allSettled([
+    fetchBalanceOnChain(address),
+    fetchTipTotalOnChain(address),
+    fetchProfileOnChain(address),
+    prisma.user.findUnique({
+      where: { stellarAddress: address },
+      include: {
+        receivedTips: {
+          select: {
+            amountStroops: true,
+          },
+        },
+      },
+    }),
+  ]);
+
+  const result: ReconciliationResult = {
+    address,
+    onChain: {
+      balance: onChainBalance.status === 'fulfilled' ? onChainBalance.value : '0',
+      totalTipsReceived: onChainTipTotal.status === 'fulfilled' ? onChainTipTotal.value : '0',
+      profile: onChainProfile.status === 'fulfilled' ? onChainProfile.value : null,
+    },
+    database: {},
+    discrepancies: [],
+    timestamp: new Date().toISOString(),
+  };
+
+  if (onChainProfile.status === 'fulfilled') {
+    result.username = onChainProfile.value.username;
+  }
+
+  if (dbUser.status === 'fulfilled' && dbUser.value) {
+    const user = dbUser.value;
+    const dbTotalReceived = user.receivedTips.reduce(
+      (sum, tip) => sum + tip.amountStroops,
+      BigInt(0)
+    );
+
+    result.database = {
+      totalTipsReceived: dbTotalReceived.toString(),
+      profile: {
+        username: user.username,
+        displayName: user.displayName,
+        bio: user.bio,
+        imageUrl: user.imageUrl,
+        xHandle: user.xHandle,
+      },
+    };
+
+    if (result.onChain.totalTipsReceived !== result.database.totalTipsReceived) {
+      result.discrepancies.push(
+        `Total tips mismatch: on-chain=${result.onChain.totalTipsReceived}, db=${result.database.totalTipsReceived}`
+      );
+    }
+
+    if (onChainProfile.status === 'fulfilled') {
+      const onChain = onChainProfile.value;
+      if (onChain.username !== user.username) {
+        result.discrepancies.push(
+          `Username mismatch: on-chain=${onChain.username}, db=${user.username}`
+        );
+      }
+    }
+  } else {
+    result.discrepancies.push('Creator not found in database');
+  }
+
+  logger.info(
+    { address, discrepancyCount: result.discrepancies.length },
+    'Reconciliation completed'
+  );
+
+  return result;
+}
+
+export async function reconcileMultipleCreators(
+  addresses: string[]
+): Promise<ReconciliationResult[]> {
+  logger.info({ count: addresses.length }, 'Starting batch reconciliation');
+
+  const results = await Promise.all(
+    addresses.map((address) =>
+      reconcileCreator(address).catch((error) => {
+        logger.error({ address, error }, 'Reconciliation failed for creator');
+        return {
+          address,
+          onChain: { balance: '0', totalTipsReceived: '0', profile: null },
+          database: {},
+          discrepancies: [`Reconciliation error: ${error.message}`],
+          timestamp: new Date().toISOString(),
+        } as ReconciliationResult;
+      })
+    )
+  );
+
+  const totalDiscrepancies = results.reduce(
+    (sum, r) => sum + r.discrepancies.length,
+    0
+  );
+
+  logger.info(
+    { count: addresses.length, totalDiscrepancies },
+    'Batch reconciliation completed'
+  );
+
+  return results;
 }
