@@ -22,8 +22,87 @@ This guide walks through deploying Stellar Tipz to the Stellar Testnet, includin
    ```
 
 4. **Stellar Testnet Account** - With enough XLM to cover deployment costs
-   - Free account: Visit [Friendbot](https://friendbot.stellar.org) to fund a new account
-   - Account details needed: Stellar public key
+   - Free account: Visit [Friendbot](https://friendbot.stellar.org) or run `./scripts/fund-account.sh <PUBLIC_KEY>`
+   - Account details needed: Stellar public key (`G...`)
+
+## Testnet Funding Workflow
+
+Before deploying contracts or testing tipping flows locally against Testnet (or the local Quickstart chain), you need funded Stellar accounts for the deployer, creator, and tipper roles.
+
+### 1. Create or Select a Testnet Account
+
+#### Using Stellar CLI (recommended for deployments and CLI testing)
+
+```bash
+# Generate a new testnet keypair and fund it immediately via Friendbot
+stellar keys generate tipz-dev --network testnet --fund
+
+# Or generate without funding (fund separately below)
+stellar keys generate tipz-tipper --network testnet
+
+# List saved key aliases
+stellar keys ls
+
+# Print the G... public key for an alias
+stellar keys address tipz-dev
+```
+
+> **Local Quickstart note:** When using `./scripts/dev-environment.sh up`, the script automatically creates and funds a checkout-scoped `tipz-dev` keypair inside `.dev/stellar` without modifying your global Stellar CLI configuration.
+
+#### Using a Browser Wallet (Freighter, xBull, or Albedo)
+
+1. Open your wallet extension (e.g., [Freighter](https://www.freighter.app/)).
+2. Switch the active network to **Testnet** (**Settings → Network → Test Net**).
+3. Create or select an account and copy its public key (starts with `G`).
+
+### 2. Fund Accounts via Friendbot
+
+Testnet Friendbot grants **10,000 test XLM** to a new account. You can fund any `G...` address using any of the methods below:
+
+#### Option A: Repository helper script
+
+```bash
+./scripts/fund-account.sh <PUBLIC_KEY>
+```
+
+#### Option B: `curl` (Testnet Friendbot)
+
+```bash
+curl -s "https://friendbot.stellar.org?addr=<PUBLIC_KEY>"
+```
+
+#### Option C: Local Quickstart Friendbot (when running `./scripts/dev-environment.sh up`)
+
+```bash
+# Default local Horizon port is 8000 (override with TIPZ_STELLAR_PORT)
+curl -fsS "http://localhost:${TIPZ_STELLAR_PORT:-8000}/friendbot?addr=<PUBLIC_KEY>"
+```
+
+#### Option D: Freighter / Stellar Lab UI
+
+- **Freighter:** With **Testnet** selected, click **Fund with Friendbot** on an unfunded account.
+- **Stellar Lab:** Open [laboratory.stellar.org](https://laboratory.stellar.org), choose **Testnet → Account Creator**, paste your public key, and submit.
+
+#### Verify the Balance
+
+```bash
+# Query Horizon for account balances
+curl -s "https://horizon-testnet.stellar.org/accounts/<PUBLIC_KEY>" | jq '.balances'
+
+# Or via Stellar/Soroban CLI
+stellar keys fund tipz-dev --network testnet   # idempotent check/fund if needed
+```
+
+> **Rate limits:** Public Friendbot enforces per-IP rate limits and only funds an account once. If you hit a rate limit, wait a few minutes and retry or create a fresh keypair.
+
+### 3. Native XLM SAC and Custom Testnet Tokens
+
+- **Native XLM (default):** Stellar Tipz interacts with native XLM through Stellar's built-in **Stellar Asset Contract (SAC)** (`CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`, configured via `NATIVE_TOKEN_ID` in `scripts/deploy-testnet.sh` and `scripts/dev-environment.sh`). Funding an account with XLM via Friendbot automatically makes XLM available to the SAC — no separate trustline is required.
+- **Custom or whitelisted tokens (e.g., Testnet USDC):**
+  1. Ensure the account holds enough XLM to cover the `0.5 XLM` subentry reserve for the new trustline (plus the `1 XLM` base reserve).
+  2. Add a trustline to the asset issuer in Freighter (**Manage Assets → Add Asset**) or via Stellar Lab (`change_trust` operation).
+  3. Acquire test tokens from the asset's testnet faucet or issuer account.
+  4. Verify the token's SAC address is whitelisted on the Tipz contract by the admin; otherwise tipping with that token returns `Error(Contract, #32)` (`TokenNotAccepted`).
 
 ## Step-by-Step Deployment
 
@@ -274,28 +353,85 @@ All checks passed!
 2. Verify funding: `soroban account balance --source DEPLOYER_KEY --network testnet`
 3. Retry deployment
 
-## Resetting / Redeploying
+## Resetting Local and Testnet State
 
-### To redeploy to a new contract ID:
+Use these procedures whenever you need a clean slate for local testing, after a contract redeployment, or when testing migrations and event indexing from scratch.
 
-1. Repeat Step 3 with a new key name:
+### 1. Reset Local PostgreSQL and Redis (Docker Compose)
+
+Wipe the local development database and Redis volumes, then rebuild and re-seed:
+
+```bash
+# Stop containers and remove Postgres (tipz_pgdata) and Redis (tipz_redisdata) volumes
+docker compose down -v
+
+# Re-deploy local contract, run Prisma migrations, re-seed sample data, and start services
+./scripts/dev-environment.sh up
+```
+
+To reset only the isolated **test** database and Redis containers (`postgres-test` on port `5433`, `redis-test` on port `6380`):
+
+```bash
+make backend-test-db-reset
+# Equivalent: npm run test:db:reset --prefix backend
+```
+
+### 2. Reset the Local Stellar Quickstart Ledger
+
+To discard the local Quickstart chain state, checkout-scoped keys, and generated `.dev/*.env` files:
+
+```bash
+./scripts/dev-environment.sh down
+rm -rf .dev
+docker compose down -v
+./scripts/dev-environment.sh up
+```
+
+This generates a fresh local ledger, a new `tipz-dev` deployer keypair, a freshly initialized contract ID, and a freshly seeded database.
+
+### 3. Reset the Backend Indexer Cursor
+
+The Soroban event indexer stores its last processed ledger per event topic in the PostgreSQL `IndexerCursor` table (`topic`, `lastLedger`, `leaderEpoch`). If you redeploy the contract or want to replay events from an earlier ledger:
+
+```bash
+# Clear saved indexer cursors in the local Docker Postgres instance
+docker compose exec -T postgres psql -U tipz -d tipz -c 'TRUNCATE TABLE "IndexerCursor";'
+
+# Restart the indexer so it resumes from INDEXER_START_LEDGER
+docker compose restart indexer
+```
+
+If you are running the backend outside Docker, run `TRUNCATE TABLE "IndexerCursor";` against your `DATABASE_URL`, set `INDEXER_START_LEDGER` in `backend/.env` to the deployment ledger, and restart `npm run indexer:dev --prefix backend` (or run `npm run indexer:backfill --prefix backend` to backfill a specific range).
+
+### 4. Create Fresh Testnet Accounts or Clear CLI Keys
+
+```bash
+# List saved keys
+stellar keys ls
+
+# Remove an old key alias
+stellar keys rm KEY_NAME
+
+# Create and fund a brand-new testnet account
+stellar keys generate tipz-fresh --network testnet --fund
+```
+
+### 5. Redeploy to a New Testnet Contract ID
+
+Because Soroban contract instances are immutable in address once initialized, resetting on-chain testnet state means deploying a new contract instance:
+
+1. Repeat Step 3 with a new or existing key name:
    ```bash
    ./scripts/deploy-testnet.sh --build new-deployment
    ```
 
-2. Update `.env.staging` with new Contract ID
+2. Update environment variables with the new Contract ID:
+   - `frontend-scaffold/.env` and `frontend-scaffold/.env.staging`: set `VITE_CONTRACT_ID=<NEW_CONTRACT_ID>`
+   - `backend/.env`: set `CONTRACT_ID=<NEW_CONTRACT_ID>` and update `INDEXER_START_LEDGER` to the current testnet ledger
 
-3. Rebuild and redeploy frontend (Steps 5-6)
+3. Clear the indexer cursor (step 3 above) so the backend does not mix events from the old contract with the new one.
 
-### To clear Soroban keys:
-
-```bash
-# List all keys
-soroban keys ls
-
-# Remove a specific key
-soroban keys rm KEY_NAME
-```
+4. Rebuild and redeploy the frontend (Steps 5–6).
 
 ## Performance Considerations
 
