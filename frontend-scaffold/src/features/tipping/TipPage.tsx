@@ -1,13 +1,15 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
   AlertTriangle,
   ArrowRight,
+  Check,
+  Copy,
   HeartHandshake,
   Lock,
   LockOpen,
   Wallet,
 } from "lucide-react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 
 import PageContainer from "../../components/layout/PageContainer";
 import Breadcrumbs from "../../components/shared/Breadcrumbs";
@@ -47,12 +49,19 @@ import TipPageContext from "./TipPageContext";
 import TipCreatorAchievements from "./TipCreatorAchievements";
 import { useWalletStore } from "@/store/walletStore";
 import { env } from "@/helpers/env";
+import { buildShareableTipUrl, parseTipLinkParams } from "./tipLink";
 
 const TipPage: React.FC = () => {
   const { username } = useParams<{ username: string }>();
+  const [searchParams] = useSearchParams();
+  const urlPreset = useMemo(
+    () => parseTipLinkParams(searchParams),
+    [searchParams],
+  );
   const { connected, connect, publicKey: connectedWallet } = useWallet();
-  const [amount, setAmount] = useState("5");
-  const [message, setMessage] = useState("");
+  const [amount, setAmount] = useState(() => urlPreset.amount ?? "5");
+  const [message, setMessage] = useState(() => urlPreset.message ?? "");
+  const [linkCopied, setLinkCopied] = useState(false);
   const [isEncrypted, setIsEncrypted] = useState(false);
   const [addressError, setAddressError] = useState<string | null>(null);
   // Error summary for accessible form-level error announcement.
@@ -92,6 +101,32 @@ const TipPage: React.FC = () => {
       setLoading(false);
     }
   }, [username, getProfileByUsername]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- sync prefilled query params when navigating between preset tip links.
+    if (urlPreset.amount !== undefined) setAmount(urlPreset.amount);
+    if (urlPreset.message !== undefined) setMessage(urlPreset.message);
+  }, [urlPreset.amount, urlPreset.message]);
+
+  const handleCopyPresetLink = useCallback(async () => {
+    if (!creator) return;
+    const shareUrl = buildShareableTipUrl(creator.username, {
+      amount,
+      message,
+    });
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setLinkCopied(true);
+      window.setTimeout(() => setLinkCopied(false), 1800);
+    } catch (err) {
+      logger.warn(
+        "features/tipping/TipPage",
+        "Failed to copy shareable tip link",
+        undefined,
+        err instanceof Error ? err : new Error(String(err)),
+      );
+    }
+  }, [creator, amount, message]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- fetchCreator performs async contract I/O before state updates settle.
@@ -254,11 +289,22 @@ const TipPage: React.FC = () => {
             restored={txRestored}
             onDismiss={resetTransactionGuard}
           />
-          <div>
-            <p className="text-xs font-black uppercase tracking-[0.25em] text-gray-800 dark:text-gray-200">
-              Send support
-            </p>
-            <h2 className="mt-2 text-2xl font-black uppercase">Tip in XLM</h2>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-black uppercase tracking-[0.25em] text-gray-800 dark:text-gray-200">
+                Send support
+              </p>
+              <h2 className="mt-2 text-2xl font-black uppercase">Tip in XLM</h2>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              icon={linkCopied ? <Check size={14} /> : <Copy size={14} />}
+              onClick={() => void handleCopyPresetLink()}
+            >
+              {linkCopied ? "Link copied" : "Share preset link"}
+            </Button>
           </div>
 
           <div className="border-2 border-black bg-yellow-100 p-4 text-sm font-bold text-gray-800">

@@ -13,16 +13,20 @@ interface TipFormProps {
   creator: Profile;
   onSubmit: (amount: string, message: string) => void;
   isSubmitting?: boolean;
+  initialAmount?: string;
+  initialMessage?: string;
 }
 
 const TipForm: React.FC<TipFormProps> = ({
   creator,
   onSubmit,
   isSubmitting = false,
+  initialAmount = "5",
+  initialMessage = "",
 }) => {
   const { connected, connect } = useWallet();
-  const [amount, setAmount] = useState("5");
-  const [message, setMessage] = useState("");
+  const [amount, setAmount] = useState(initialAmount);
+  const [message, setMessage] = useState(initialMessage);
   const { announce } = useLiveRegion();
 
   useEffect(() => {
