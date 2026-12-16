@@ -94,6 +94,7 @@ module.exports = {
       label: 'Development',
       items: [
         'contributing',
+        'issue-writing-guide',
         'backend-contributing',
         'mutation-testing',
         'failure-injection',

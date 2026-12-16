@@ -1,6 +1,6 @@
 # Contributing to Stellar Tipz
 
-Thank you for your interest in contributing to **Stellar Tipz**! This guide will walk you through the process from fork to merged PR.
+Thank you for your interest in contributing to **Stellar Tipz**! This guide will walk you through the process from fork to merged PR. If you are filing a bug report, feature request, or scoped task issue, see the [Issue Writing Guide](ISSUE_WRITING_GUIDE.md) for templates, labels, and effort sizing.
 
 ---
 

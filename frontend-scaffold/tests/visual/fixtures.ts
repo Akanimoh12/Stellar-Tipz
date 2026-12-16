@@ -32,6 +32,13 @@ export const VIEWPORTS = {
 
 export type Theme = 'light' | 'dark';
 
+export const THEMES: readonly Theme[] = ['light', 'dark'] as const;
+
+/** Consistent per-theme screenshot filename (e.g. `home-light.png`, `home-dark.png`). */
+export function screenshotName(pageSlug: string, theme: Theme): string {
+  return `${pageSlug}-${theme}.png`;
+}
+
 /** Hosts other than the app origin that a visual test may reach. */
 const THIRD_PARTY_ALLOWLIST = new Set(['fonts.googleapis.com', 'fonts.gstatic.com']);
 
@@ -122,6 +129,17 @@ export async function openForScreenshot(page: Page, path: string, options: Visua
   await freezeEnvironment(page, theme);
   await page.goto(path);
   await settle(page);
+  await page.evaluate((pinnedTheme) => {
+    document.documentElement.classList.toggle('dark', pinnedTheme === 'dark');
+    document.documentElement.dataset.theme = pinnedTheme;
+  }, theme);
+  const isDarkClassApplied = await page.evaluate(() =>
+    document.documentElement.classList.contains('dark'),
+  );
+  expect(
+    isDarkClassApplied,
+    `Expected html.dark class to be ${theme === 'dark'} for ${path} in ${theme} theme`,
+  ).toBe(theme === 'dark');
 }
 
 export const test = base;

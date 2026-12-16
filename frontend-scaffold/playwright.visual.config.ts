@@ -9,8 +9,9 @@ import { defineConfig, devices } from '@playwright/test';
  *  - one browser project only; baselines are rendered inside the Playwright
  *    Docker image pinned in .github/workflows/visual-regression.yml, so the
  *    snapshot path carries no platform suffix
- *  - fixed viewport, device scale factor, locale, timezone, colour scheme and
- *    reduced motion
+ *  - fixed viewport, device scale factor, locale, timezone, reduced motion,
+ *    and explicit per-test light/dark theme pinning via `openForScreenshot`
+ *    (issue #1755)
  *  - no retries: a snapshot that only passes on retry is flaky and must be
  *    fixed or removed, never retried into green
  *

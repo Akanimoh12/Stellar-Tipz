@@ -10,6 +10,7 @@ on:
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/visual-regression.yml"
+      - ".github/workflows/visual-baselines.yml"
 
 permissions:
   contents: read
@@ -50,7 +51,7 @@ jobs:
       - name: Install dependencies
         run: npm ci --legacy-peer-deps
 
-      - name: Run visual regression tests
+      - name: Run visual regression tests (light & dark themes)
         id: visual
         run: npx playwright test -c playwright.visual.config.ts
 

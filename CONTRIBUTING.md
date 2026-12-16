@@ -9,7 +9,7 @@ By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 ## Before you start
 
 - **Found a security problem?** Do not open a public issue. Follow [`SECURITY.md`](SECURITY.md).
-- **Bug or idea?** Search the existing issues first, then open one using an issue template.
+- **Bug or idea?** Search the existing issues first, then open one using an issue template (see [`docs/ISSUE_WRITING_GUIDE.md`](docs/ISSUE_WRITING_GUIDE.md)).
 - **Larger change?** Open an issue to discuss it before you write code.
 - **Setting up locally?** See [`docs/SETUP.md`](docs/SETUP.md).
 
@@ -28,5 +28,6 @@ By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 |-------|-------|
 | Branch strategy, protection rules and required checks | [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md) |
 | Code standards and review criteria | [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md#code-standards) |
+| Issue format, labels and effort sizing | [`docs/ISSUE_WRITING_GUIDE.md`](docs/ISSUE_WRITING_GUIDE.md) |
 | Frontend conventions | [`docs/FRONTEND_GUIDE.md`](docs/FRONTEND_GUIDE.md) |
 | Architecture | [`ARCHITECTURE.md`](ARCHITECTURE.md) |
