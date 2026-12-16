@@ -92,6 +92,59 @@ Our unique credit score algorithm provides transparent creator credibility. For 
 
 ## 🏗️ Technical Architecture
 
+### System Architecture Diagram
+
+```mermaid
+flowchart TB
+    subgraph Client["Client Layer"]
+        FE["Frontend Web App<br/>React 18 · TypeScript · Vite<br/>(port 3000)"]
+        WALLET["Stellar Wallets<br/>Freighter · xBull · Albedo<br/>(Local TX Signing)"]
+    end
+
+    subgraph Backend["Off-Chain Backend (Node.js 20 · TypeScript)"]
+        API["Backend REST & Realtime API<br/>Express · Socket.IO · JWT<br/>(port 4000 /api/v1)"]
+        INDEXER["Soroban Event Indexer<br/>Ledger Polling · Leader Fencing"]
+        JOBS["Background Workers<br/>BullMQ (Credit Scores · Notifications · Webhooks)"]
+        PG[("PostgreSQL 16<br/>Prisma ORM · IndexerCursor<br/>(port 5432)")]
+        REDIS[("Redis 7<br/>Cache · BullMQ · Socket.IO Adapter<br/>(port 6379)")]
+    end
+
+    subgraph Stellar["Stellar Blockchain Layer"]
+        RPC["Soroban RPC & Horizon<br/>(Local :8000 / Testnet / Mainnet)"]
+        CONTRACT["Tipz Smart Contract<br/>Soroban (Rust / Wasm)<br/>Profiles · Tips · Withdrawals · Scores"]
+    end
+
+    %% Tip / Contract Write Path
+    FE -->|"1. Request signature (XDR)"| WALLET
+    WALLET -->|"2. Signed XDR"| FE
+    FE -->|"3. Simulate & submit signed TX"| RPC
+    RPC -->|"4. Execute contract call"| CONTRACT
+
+    %% Event Indexing Read Path
+    CONTRACT -.->|"5. Emit events (TipSent, TipWithdrawn, ...)"| RPC
+    INDEXER -->|"6. Poll contract events"| RPC
+    INDEXER -->|"7. Persist indexed state & cursor"| PG
+    INDEXER -->|"8. Publish realtime events & enqueue jobs"| REDIS
+
+    %% API, Workers & Realtime Path
+    FE <-->|"REST API & WebSocket (Socket.IO)"| API
+    API <-->|"Queries & transactions"| PG
+    API <-->|"Cache & realtime pub/sub"| REDIS
+    JOBS <-->|"Consume queues"| REDIS
+    JOBS <-->|"Update scores & notifications"| PG
+```
+
+### Component Interactions
+
+| Component | Location | Role & Interactions |
+|---|---|---|
+| **Frontend** | `frontend-scaffold/` | React 18 + Vite SPA. Connects to **Freighter**, **xBull**, or **Albedo** via `@creit.tech/stellar-wallets-kit` for local signing, submits signed Soroban transactions directly to **Soroban RPC**, and reads indexed profiles, leaderboards, and live notifications from the **Backend API** over REST and Socket.IO. |
+| **Backend API & Jobs** | `backend/src/server.ts`, `backend/src/jobs/` | Express REST API (`/api/v1`) and Socket.IO realtime server backed by **PostgreSQL** (via Prisma) and **Redis**. BullMQ background workers process credit score recalculations, notifications, and outgoing webhooks. |
+| **Soroban Event Indexer** | `backend/src/indexer/` | Continuously polls **Soroban RPC** for Tipz contract events, tracks progress in PostgreSQL (`IndexerCursor`) with leader fencing, updates indexed tip/profile/leaderboard tables, and broadcasts realtime updates via **Redis** to connected clients. |
+| **Soroban Smart Contract** | `contracts/tipz/` | Rust/Wasm contract on Stellar (`tipz_contract.wasm`) that serves as the on-chain source of truth for creator profiles, XLM/SAC tips, 2% withdrawal fees, refunds, and contract events. |
+
+> For directory layout, module boundaries, transactional guarantees, and design decisions, see [ARCHITECTURE.md](./ARCHITECTURE.md).
+
 ### Blockchain Layer
 - **Network**: Stellar Testnet (launching on Mainnet Q1 2026)
 - **Smart Contracts**: Soroban (Rust)
