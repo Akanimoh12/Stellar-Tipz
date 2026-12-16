@@ -44,6 +44,7 @@ export const config = {
   retention: {
     pruneCron: env.RETENTION_PRUNE_CRON,
     batchSize: env.RETENTION_BATCH_SIZE,
+    dryRun: env.RETENTION_DRY_RUN,
   },
 
   stellar: {

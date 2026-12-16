@@ -14,6 +14,11 @@ export const servicesEnvSchema = z.object({
   RETENTION_PRUNE_CRON: z.string().default('0 3 * * *'),
   /** Maximum rows processed by one retention batch. */
   RETENTION_BATCH_SIZE: z.coerce.number().int().positive().max(5000).default(500),
+  /** When true, data-retention jobs count eligible rows and log a preview without deleting records. */
+  RETENTION_DRY_RUN: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
 
   CREDIT_RECOMPUTE_CRON: z.string().default('0 */6 * * *'),
   /** Cron expression for the daily analytics rollup job. Runs at 00:05 UTC daily by default. */
