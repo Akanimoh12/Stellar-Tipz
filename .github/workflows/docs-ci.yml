@@ -4,11 +4,22 @@ on:
   push:
     paths:
       - '**.md'
+      - 'contracts/**'
+      - 'scripts/generate-contract-docs.ts'
+      - 'scripts/generate-contract-spec.sh'
+      - '.github/workflows/docs-ci.yml'
   pull_request:
     paths:
       - '**.md'
+      - 'contracts/**'
+      - 'scripts/generate-contract-docs.ts'
+      - 'scripts/generate-contract-spec.sh'
+      - '.github/workflows/docs-ci.yml'
   schedule:
     - cron: '0 2 * * *'  # nightly at 02:00 UTC
+
+permissions:
+  contents: read
 
 jobs:
   docs-test:
@@ -32,14 +43,25 @@ jobs:
       - name: Run documentation code example verification
         run: |
           node ./scripts/verify-doc-code-examples.ts
-/home/ayobami/github-assigned-work/stellar-tipz-desaint-1719-1723/.github/workflows/e2e-tests.yml: text/plain (text)
-/home/ayobami/github-assigned-work/stellar-tipz-desaint-1719-1723/.github/workflows/failure-injection.yml: text/plain (text)
-/home/ayobami/github-assigned-work/stellar-tipz-desaint-1719-1723/.github/workflows/frontend-ci.yml: text/plain (text)
-/home/ayobami/github-assigned-work/stellar-tipz-desaint-1719-1723/.github/workflows/image-audits.yml: text/plain (text)
-/home/ayobami/github-assigned-work/stellar-tipz-desaint-1719-1723/.github/workflows/lighthouse.yml: text/plain (text)
-/home/ayobami/github-assigned-work/stellar-tipz-desaint-1719-1723/.github/workflows/load-test.yml: text/plain (text)
-/home/ayobami/github-assigned-work/stellar-tipz-desaint-1719-1723/.github/workflows/monitoring-config.yml: text/plain (text)
-/home/ayobami/github-assigned-work/stellar-tipz-desaint-1719-1723/.github/workflows/mutation-testing.yml: text/plain (text)
-/home/ayobami/github-assigned-work/stellar-tipz-desaint-1719-1723/.github/workflows/pr-checks.yml: text/plain (text)
-/home/ayobami/github-assigned-work/stellar-tipz-desaint-1719-1723/.github/workflows/release.yml: text/plain (text)
-/home/ayobami/github-assigned-work/stellar-tipz-desaint-1719-1723/.github/workflows/sast.yml: text/plain (text)
+
+  contract-docs:
+    name: Verify Contract API Reference
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@3235b876344d2a9aa001b8d1453c930bba69e610 # v3
+        with:
+          node-version: '20'
+
+      - name: Regenerate contract API reference
+        run: npx --yes tsx scripts/generate-contract-docs.ts
+
+      - name: Verify contract API reference is up to date
+        run: |
+          if ! git diff --exit-code -- docs/contract-abi.md; then
+            echo "::error::Contract API reference (docs/contract-abi.md) is out of date. Run 'npm run docs:contract-generate' and commit the changes."
+            exit 1
+          fi

@@ -167,8 +167,29 @@ the Vite-style command above.
    - Open Freighter → Settings → Network → Select "Test Net"
 4. Fund your testnet account:
    ```bash
-   curl "https://friendbot.stellar.org?addr=<YOUR_PUBLIC_KEY>"
+   # Using the repo helper script
+   ./scripts/fund-account.sh <YOUR_PUBLIC_KEY>
+
+   # Or directly via Friendbot
+   curl -s "https://friendbot.stellar.org?addr=<YOUR_PUBLIC_KEY>"
    ```
+
+### Resetting Local Testing State
+
+- **Reset local Postgres & Redis volumes:**
+  ```bash
+  docker compose down -v && ./scripts/dev-environment.sh up
+  ```
+- **Reset isolated test database (`postgres-test` / `redis-test`):**
+  ```bash
+  make backend-test-db-reset
+  ```
+- **Full reset (including local Stellar Quickstart chain & `.dev/` keys):**
+  ```bash
+  ./scripts/dev-environment.sh down && rm -rf .dev && docker compose down -v && ./scripts/dev-environment.sh up
+  ```
+
+For the full account funding guide (CLI, Friendbot, local Quickstart, native XLM SAC & custom tokens) and indexer cursor reset steps, see [TESTNET_DEPLOY.md](./TESTNET_DEPLOY.md#testnet-funding-workflow).
 
 ---
 

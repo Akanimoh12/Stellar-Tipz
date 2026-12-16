@@ -8,6 +8,8 @@ on:
     paths:
       - 'contracts/**'
       - 'scripts/generate-contract-spec.sh'
+      - 'scripts/generate-contract-docs.ts'
+      - 'docs/contract-abi.md'
       - '.github/workflows/contract-ci.yml'
   workflow_dispatch:
 
@@ -98,6 +100,23 @@ jobs:
       - name: Verify committed ABI spec is current
         working-directory: .
         run: git diff --exit-code -- contracts/abi/tipz_contract.spec.json
+
+      - name: Set up Node.js
+        uses: actions/setup-node@3235b876344d2a9aa001b8d1453c930bba69e610 # v3
+        with:
+          node-version: '20'
+
+      - name: Regenerate contract API reference
+        working-directory: .
+        run: npx --yes tsx scripts/generate-contract-docs.ts
+
+      - name: Verify committed contract API reference is current
+        working-directory: .
+        run: |
+          if ! git diff --exit-code -- docs/contract-abi.md; then
+            echo "::error::Contract API reference (docs/contract-abi.md) is out of date. Run 'npm run docs:contract-generate' and commit the changes."
+            exit 1
+          fi
 
       - name: Upload WASM artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
