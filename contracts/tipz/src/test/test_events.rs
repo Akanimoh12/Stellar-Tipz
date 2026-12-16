@@ -272,3 +272,63 @@ fn test_event_fee_collected_refund() {
     assert_eq!(fee, 10_000);
     assert_eq!(net, 490_000);
 }
+
+
+#[test]
+fn test_event_refund_approved_contains_tip_id() {
+    let (env, contract_id) = setup();
+    let creator = Address::generate(&env);
+    let tipper = Address::generate(&env);
+
+    env.as_contract(&contract_id, || {
+        events::emit_refund_approved(&env, 7_u32, &creator, &tipper, 980_000);
+    });
+
+    let all = env.events().all();
+    assert_eq!(all.len(), 1);
+    let (_contract, topics, data) = all.get(0).unwrap();
+    assert_eq!(topics.len(), 2);
+    assert_topic!(topics.get(0).unwrap(), Symbol::new(&env, "refund"));
+    assert_topic!(topics.get(1).unwrap(), symbol_short!("approved"));
+    let payload: (u32, u32, Address, Address, i128) = soroban_sdk::FromVal::from_val(&env, &data);
+    assert_eq!(payload.1, 7_u32);
+}
+
+#[test]
+fn test_event_refund_requested_contains_tip_id() {
+    let (env, contract_id) = setup();
+    let creator = Address::generate(&env);
+    let tipper = Address::generate(&env);
+
+    env.as_contract(&contract_id, || {
+        events::emit_refund_requested(&env, 9_u32, &tipper, &creator, 1_000_000, 980_000, 20_000);
+    });
+
+    let all = env.events().all();
+    assert_eq!(all.len(), 1);
+    let (_contract, topics, data) = all.get(0).unwrap();
+    assert_eq!(topics.len(), 2);
+    assert_topic!(topics.get(0).unwrap(), Symbol::new(&env, "refund"));
+    assert_topic!(topics.get(1).unwrap(), symbol_short!("request"));
+    let payload: (u32, u32, Address, Address, i128, i128, i128) = soroban_sdk::FromVal::from_val(&env, &data);
+    assert_eq!(payload.1, 9_u32);
+}
+
+#[test]
+fn test_event_refund_config_updated_emitted() {
+    let (env, contract_id) = setup();
+    let admin = Address::generate(&env);
+
+    env.as_contract(&contract_id, || {
+        events::emit_refund_config_updated(&env, &admin, 86_400, 172_800, 200, 12_096);
+    });
+
+    let all = env.events().all();
+    assert_eq!(all.len(), 1);
+    let (_contract, topics, data) = all.get(0).unwrap();
+    assert_eq!(topics.len(), 2);
+    assert_topic!(topics.get(0).unwrap(), Symbol::new(&env, "refund"));
+    assert_topic!(topics.get(1).unwrap(), symbol_short!("config"));
+    let payload: (Address, u64, u64, u32, u32) = soroban_sdk::FromVal::from_val(&env, &data);
+    assert_eq!(payload.4, 12_096_u32);
+}

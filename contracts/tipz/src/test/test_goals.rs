@@ -79,7 +79,7 @@ fn test_set_and_track_goal() {
     client.set_goal(&creator, &2_000_000, &desc, &deadline);
 
     // Send tip (must be >= MIN_TIP = 1_000_000)
-    client.send_tip(&tipper, &creator, &1_000_000, &String::from_str(&env, "Good luck!"), &false, &false);
+    client.send_tip(&tipper, &creator, &1_000_000, &String::from_str(&env, "Good luck!"), &false, &false, &None, &None);
 
     // Check goal progress
     let goal = client.get_goal(&creator);
@@ -115,7 +115,7 @@ fn test_goal_reached_event() {
     client.set_goal(&creator, &1_000_000, &desc, &0);
 
     // Send tip that reaches goal
-    client.send_tip(&tipper, &creator, &1_000_000, &String::from_str(&env, "Here you go!"), &false, &false);
+    client.send_tip(&tipper, &creator, &1_000_000, &String::from_str(&env, "Here you go!"), &false, &false, &None, &None);
 
     // Check goal is reached
     let goal = client.get_goal(&creator);
@@ -239,7 +239,7 @@ fn test_goal_completed_emitted_on_exact_target_hit() {
     client.set_goal(&creator, &1000, &String::from_str(&env, "Exact hit"), &0);
 
     // Tip exactly to the target
-    client.send_tip(&tipper, &creator, &1000, &String::from_str(&env, "Exact!"), &false, &false);
+    client.send_tip(&tipper, &creator, &1000, &String::from_str(&env, "Exact!"), &false, &false, &None, &None);
 
     let (ev_creator, _goal_id, ev_target, ev_final, _ledger) = find_goal_completed_event(&env);
     assert_eq!(ev_creator, creator);
@@ -269,7 +269,7 @@ fn test_goal_completed_emitted_on_overshoot() {
     client.set_goal(&creator, &500, &String::from_str(&env, "Small goal"), &0);
 
     // Tip exceeds the target
-    client.send_tip(&tipper, &creator, &800, &String::from_str(&env, "Big tip!"), &false, &false);
+    client.send_tip(&tipper, &creator, &800, &String::from_str(&env, "Big tip!"), &false, &false, &None, &None);
 
     let (ev_creator, _goal_id, ev_target, ev_final, _ledger) = find_goal_completed_event(&env);
     assert_eq!(ev_creator, creator);
@@ -300,13 +300,73 @@ fn test_goal_completed_not_re_emitted_after_completion() {
     client.set_goal(&creator, &1000, &String::from_str(&env, "Goal"), &0);
 
     // First tip completes the goal
-    client.send_tip(&tipper1, &creator, &1000, &String::from_str(&env, "Done!"), &false, &false);
+    client.send_tip(&tipper1, &creator, &1000, &String::from_str(&env, "Done!"), &false, &false, &None, &None);
 
     // Drain events from the first tip
     let _ = env.events().all();
 
     // Second tip after completion should NOT emit goal_completed
-    client.send_tip(&tipper2, &creator, &500, &String::from_str(&env, "Extra"), &false, &false);
+    client.send_tip(&tipper2, &creator, &500, &String::from_str(&env, "Extra"), &false, &false, &None, &None);
 
+    assert_no_goal_completed_event(&env);
+}
+
+
+fn count_goal_reached_events(env: &Env) -> u32 {
+    let all = env.events().all();
+    let mut count = 0_u32;
+    for i in 0..all.len() {
+        let (_contract, topics, _data) = all.get(i).unwrap();
+        if topics.len() == 2 {
+            let t0 = topics.get(0).unwrap();
+            let t1 = topics.get(1).unwrap();
+            if Symbol::new(env, "goal").shallow_eq(&t0)
+                && symbol_short!("reached").to_val().shallow_eq(&t1)
+            {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+#[test]
+fn test_goal_completion_is_idempotent_on_overshoot() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (client, _admin, _fee_collector, _native_token) = setup_test_contract_default(&env);
+
+    let creator = Address::generate(&env);
+    let tipper1 = Address::generate(&env);
+    let tipper2 = Address::generate(&env);
+    fund_tipper(&client, &env, &tipper1);
+    fund_tipper(&client, &env, &tipper2);
+
+    client.register_profile(
+        &creator,
+        &String::from_str(&env, "creator"),
+        &String::from_str(&env, "Creator"),
+        &String::from_str(&env, "Bio"),
+        &String::from_str(&env, ""),
+        &String::from_str(&env, ""),
+    );
+
+    client.set_goal(&creator, &1_000_000, &String::from_str(&env, "Goal"), &0);
+
+    client.send_tip(&tipper1, &creator, &1_200_000, &String::from_str(&env, "Overshoot"), &false, &false, &None, &None);
+    let first_raised = client.get_goal(&creator).raised;
+    assert_eq!(first_raised, 1_200_000);
+
+    let reached_before = count_goal_reached_events(&env);
+    let _ = env.events().all();
+
+    client.send_tip(&tipper2, &creator, &500_000, &String::from_str(&env, "Extra"), &false, &false, &None, &None);
+
+    let goal = client.get_goal(&creator);
+    assert_eq!(goal.raised, 1_700_000);
+    assert!(goal.completed);
+    assert!(goal.reached_at.is_some());
+    assert_eq!(count_goal_reached_events(&env), reached_before);
     assert_no_goal_completed_event(&env);
 }

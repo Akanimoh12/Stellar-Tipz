@@ -58,6 +58,10 @@ pub fn request_refund(env: &Env, tipper: &Address, tip_id: u32) -> Result<(), Co
     if elapsed > config.request_window_secs {
         return Err(ContractError::RefundWindowExpired);
     }
+    let ledger_age = env.ledger().sequence().saturating_sub(tip.ledger);
+    if ledger_age > config.refund_window_ledgers {
+        return Err(ContractError::RefundWindowExpired);
+    }
 
     // Calculate refund amount (original amount minus non-refundable fee)
     let non_refundable_fee =
@@ -406,6 +410,14 @@ pub fn set_refund_config(
 ) -> Result<(), ContractError> {
     crate::admin::require_admin(env, admin)?;
     storage::set_refund_config(env, &config);
+    crate::events::emit_refund_config_updated(
+        env,
+        admin,
+        config.request_window_secs,
+        config.response_window_secs,
+        config.non_refundable_fee_bps,
+        config.refund_window_ledgers,
+    );
     crate::admin::log_admin_action(
         env,
         admin,

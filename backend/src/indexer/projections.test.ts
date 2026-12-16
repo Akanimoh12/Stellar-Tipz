@@ -822,3 +822,22 @@ describe('projectEvent — business metrics (#1348)', () => {
     expect(await series('tipz_subscription_charge_volume_stroops_total')).toEqual([{ labels: { source: 'indexer' }, value: 2_500_000 }]);
   });
 });
+
+
+  it('links a refund using tip_id when provided', async () => {
+    mockEventLogFindFirst.mockResolvedValue(null);
+    mockRefundUpsert.mockResolvedValue({ id: 'refund-1', tipId: 'tip-1' });
+
+    const refundEvent: DecodedEvent = {
+      ledger: 152,
+      txHash: 'refund-tx-tip-id',
+      pagingToken: '152-0',
+      topic: 'tip_refund',
+      value: { tipId: 'tip-1', amount: '5000000', reason: 'duplicate' },
+    };
+
+    await projectEvent(refundEvent);
+
+    expect(mockTipFindUnique).toHaveBeenCalledWith({ where: { id: 'tip-1' } });
+    expect(mockRefundUpsert).toHaveBeenCalledOnce();
+  });

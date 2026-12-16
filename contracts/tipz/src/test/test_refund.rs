@@ -415,12 +415,15 @@ fn test_refund_config_admin_only() {
     assert_eq!(config.request_window_secs, 86400); // 24 hours
     assert_eq!(config.response_window_secs, 172800); // 48 hours
     assert_eq!(config.non_refundable_fee_bps, 200); // 2%
+    assert_eq!(config.refund_window_ledgers, 12096);
 
     // Admin can update config
     let new_config = RefundConfig {
         request_window_secs: 43200, // 12 hours
         response_window_secs: 86400, // 24 hours
         non_refundable_fee_bps: 300, // 3%
+        request_ttl_ledgers: 518400,
+        refund_window_ledgers: 12096,
     };
     client.set_refund_config(&admin, &new_config);
 
@@ -428,6 +431,7 @@ fn test_refund_config_admin_only() {
     assert_eq!(updated_config.request_window_secs, 43200);
     assert_eq!(updated_config.response_window_secs, 86400);
     assert_eq!(updated_config.non_refundable_fee_bps, 300);
+    assert_eq!(updated_config.refund_window_ledgers, 12096);
 
     // Non-admin cannot update config
     let result = client.try_set_refund_config(&non_admin, &new_config);
@@ -684,4 +688,99 @@ fn test_refund_no_request_exists() {
     // Try to reject refund without requesting first
     let result = client.try_reject_refund(&creator, &tip_id);
     assert!(result.is_err());
+}
+
+
+#[test]
+fn test_refund_after_ledger_window_fails() {
+    let (env, _contract_id, client) = setup_test_env();
+    let admin = Address::generate(&env);
+    let fee_collector = Address::generate(&env);
+    let tipper = Address::generate(&env);
+    let creator = Address::generate(&env);
+
+    let (_native_token, token_admin_client) = initialize_contract(&env, &client, &admin, &fee_collector);
+    token_admin_client.mint(&tipper, &10_000_000_000);
+    register_profile(&client, &creator, "creator");
+
+    let tip_amount = 1_000_000_i128;
+    client.send_tip(
+        &tipper,
+        &creator,
+        &tip_amount,
+        &String::from_str(&env, "Great work!"),
+        &false,
+        &false,
+    );
+
+    let cfg = RefundConfig {
+        request_window_secs: 86400,
+        response_window_secs: 172800,
+        non_refundable_fee_bps: 200,
+        request_ttl_ledgers: 518400,
+        refund_window_ledgers: 10,
+    };
+    client.set_refund_config(&admin, &cfg);
+
+    env.ledger().set(LedgerInfo {
+        timestamp: 1000,
+        protocol_version: 20,
+        sequence_number: 100,
+        network_id: Default::default(),
+        base_reserve: 10,
+        min_temp_entry_ttl: 100,
+        min_persistent_entry_ttl: 100,
+        max_entry_ttl: 1000000,
+    });
+
+    let result = client.try_request_refund(&tipper, &0_u32);
+    assert!(result.is_err());
+}
+
+#[test]
+fn test_refund_at_exact_ledger_window_succeeds() {
+    let (env, _contract_id, client) = setup_test_env();
+    let admin = Address::generate(&env);
+    let fee_collector = Address::generate(&env);
+    let tipper = Address::generate(&env);
+    let creator = Address::generate(&env);
+
+    let (_native_token, token_admin_client) = initialize_contract(&env, &client, &admin, &fee_collector);
+    token_admin_client.mint(&tipper, &10_000_000_000);
+    register_profile(&client, &creator, "creator");
+
+    let tip_amount = 1_000_000_i128;
+    client.send_tip(
+        &tipper,
+        &creator,
+        &tip_amount,
+        &String::from_str(&env, "Great work!"),
+        &false,
+        &false,
+    );
+
+    let cfg = RefundConfig {
+        request_window_secs: 86400,
+        response_window_secs: 172800,
+        non_refundable_fee_bps: 200,
+        request_ttl_ledgers: 518400,
+        refund_window_ledgers: 10,
+    };
+    client.set_refund_config(&admin, &cfg);
+
+    let start = env.ledger().sequence();
+    env.ledger().set(LedgerInfo {
+        timestamp: 1000,
+        protocol_version: 20,
+        sequence_number: start + 10,
+        network_id: Default::default(),
+        base_reserve: 10,
+        min_temp_entry_ttl: 100,
+        min_persistent_entry_ttl: 100,
+        max_entry_ttl: 1000000,
+    });
+
+    client.request_refund(&tipper, &0_u32);
+    let request = client.get_refund_request(&0_u32).unwrap();
+    assert_eq!(request.status, RefundStatus::Pending);
 }

@@ -53,6 +53,7 @@ fn setup_env() -> (
 
     let token_admin_client = token::StellarAssetClient::new(&env, &token_address);
     token_admin_client.mint(&tipper, &500_000_000);
+    token_admin_client.mint(&contract_id, &500_000_000);
 
     (
         env,
@@ -100,4 +101,37 @@ fn test_only_admin_can_pause() {
     let attacker = Address::generate(&env);
     let res = client.try_pause(&attacker, &PAUSE_ALL);
     assert_eq!(res, Err(Ok(ContractError::NotAuthorized)));
+}
+
+
+#[test]
+fn test_withdraw_blocked_while_paused_and_allowed_after_unpause() {
+    let (env, client, contract_id, admin, tipper, creator, sac) = setup_env();
+
+    let amount: i128 = 100_000_000;
+    let message = String::from_str(&env, "tip");
+    client.send_tip(&tipper, &creator, &amount, &message, &false, &false);
+
+    let token_client = token::Client::new(&env, &sac);
+    let creator_before_pause = client.get_profile(&creator).balance;
+    let collector_before_pause = token_client.balance(&client.get_config().fee_collector);
+    let contract_before_pause = token_client.balance(&contract_id);
+    assert_eq!(creator_before_pause, amount);
+
+    client.pause(&admin, &PauseFlag::Withdrawals as u32);
+    let res = client.try_withdraw_tips(&creator, &amount);
+    assert_eq!(res, Err(Ok(ContractError::ContractPaused)));
+
+    assert_eq!(client.get_profile(&creator).balance, creator_before_pause);
+    assert_eq!(token_client.balance(&client.get_config().fee_collector), collector_before_pause);
+    assert_eq!(token_client.balance(&contract_id), contract_before_pause);
+
+    client.unpause(&admin, &PauseFlag::Withdrawals as u32);
+    client.withdraw_tips(&creator, &amount);
+
+    let (net, fee) = crate::fees::calculate_fee(amount, 200).unwrap();
+    assert_eq!(client.get_profile(&creator).balance, 0);
+    assert_eq!(token_client.balance(&creator), net);
+    assert_eq!(token_client.balance(&client.get_config().fee_collector), collector_before_pause + fee);
+    assert_eq!(token_client.balance(&contract_id), contract_before_pause - amount);
 }

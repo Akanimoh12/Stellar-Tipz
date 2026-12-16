@@ -8,7 +8,8 @@ import { toBigInt } from './helpers.js';
 export const REFUND_TOPICS = new Set(['refund', 'tip_refund']);
 
 export interface ParsedRefund {
-  tipTxHash: string;
+  tipTxHash?: string;
+  tipId?: string;
   amount: bigint;
   reason?: string;
 }
@@ -27,9 +28,13 @@ export async function projectRefund(event: DecodedEvent): Promise<void> {
 
   const refundedTo = await prisma.$transaction(
     async (tx) => {
-      const tip = await tx.tip.findUnique({ where: { txHash: refund.tipTxHash } });
+      const tip = refund.tipId
+        ? await tx.tip.findUnique({ where: { id: refund.tipId } })
+        : refund.tipTxHash
+          ? await tx.tip.findUnique({ where: { txHash: refund.tipTxHash } })
+          : null;
       if (!tip) {
-        logger.warn({ tipTxHash: refund.tipTxHash }, 'Refund event references unknown tip, skipping');
+        logger.warn({ tipTxHash: refund.tipTxHash, tipId: refund.tipId }, 'Refund event references unknown tip, skipping');
         return null;
       }
 
@@ -67,6 +72,7 @@ export async function projectRefund(event: DecodedEvent): Promise<void> {
 
 export function parseRefund(value: unknown): ParsedRefund | null {
   let tipTxHash: unknown;
+  let tipId: unknown;
   let amount: unknown;
   let reason: unknown;
 
@@ -74,18 +80,20 @@ export function parseRefund(value: unknown): ParsedRefund | null {
     [tipTxHash, amount, reason] = value;
   } else if (value && typeof value === 'object') {
     const obj = value as Record<string, unknown>;
-    ({ tipTxHash, amount, reason } = obj);
+    ({ tipTxHash, tipId, amount, reason } = obj);
   } else {
     return null;
   }
 
-  if (typeof tipTxHash !== 'string') return null;
-
   const refundAmount = toBigInt(amount);
   if (refundAmount === null) return null;
+  if (typeof tipTxHash !== 'string' && typeof tipId !== 'string' && typeof tipId !== 'number' && typeof tipId !== 'bigint') {
+    return null;
+  }
 
   return {
-    tipTxHash,
+    tipTxHash: typeof tipTxHash === 'string' ? tipTxHash : undefined,
+    tipId: typeof tipId === 'string' || typeof tipId === 'number' || typeof tipId === 'bigint' ? String(tipId) : undefined,
     amount: refundAmount,
     reason: typeof reason === 'string' ? reason : undefined,
   };
