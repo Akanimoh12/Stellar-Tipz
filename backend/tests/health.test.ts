@@ -1,6 +1,12 @@
 import express from 'express';
 import request from 'supertest';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mockGetIndexerReport = vi.hoisted(() => vi.fn());
+
+vi.mock('../src/indexer/monitor.js', () => ({
+  getIndexerReport: mockGetIndexerReport,
+}));
 
 vi.mock('../src/db/prisma.js', () => ({
   prisma: { $queryRaw: vi.fn().mockResolvedValue([{ '?column?': 1 }]) },
@@ -40,18 +46,48 @@ import { createApp } from '../src/app.js';
 import { SorobanRpc } from '@stellar/stellar-sdk';
 import { prisma } from '../src/db/prisma.js';
 import { redis } from '../src/db/redis.js';
-import { createHealthRouter } from '../src/modules/health/health.routes.js';
+import { checkIndexerHealth, createHealthRouter } from '../src/modules/health/health.routes.js';
 import {
   createHealthService,
   type DependencyName,
   type HealthDependencies,
 } from '../src/modules/health/health.service.js';
 
+function makeIndexerReport(overrides: Record<string, unknown> = {}) {
+  return {
+    lagLedgers: 2,
+    lagThresholdLedgers: 50,
+    latestLedger: 1000,
+    lastProcessedLedger: 998,
+    lagMs: 1_500,
+    maxLagMs: 300_000,
+    lastSyncedAt: '2026-08-26T00:00:00.000Z',
+    stalled: false,
+    lastTickProcessed: 5,
+    eventsProcessedTotal: 100,
+    errorsTotal: 0,
+    reorgsTotal: 0,
+    lastReorg: null,
+    healthy: true,
+    ...overrides,
+  };
+}
+
 function healthyDependencies(): HealthDependencies {
   return {
     postgres: vi.fn().mockResolvedValue(undefined),
     redis: vi.fn().mockResolvedValue(undefined),
     'soroban-rpc': vi.fn().mockResolvedValue(undefined),
+    indexer: vi.fn().mockResolvedValue({
+      lagLedgers: 2,
+      lagThresholdLedgers: 50,
+      latestLedger: 1000,
+      lastProcessedLedger: 998,
+      lagMs: 1_500,
+      maxLagMs: 300_000,
+      lastSyncedAt: '2026-08-26T00:00:00.000Z',
+      stalled: false,
+    }),
   };
 }
 
@@ -65,6 +101,11 @@ function buildHealthApp(
 }
 
 describe('health endpoints', () => {
+  beforeEach(() => {
+    mockGetIndexerReport.mockReset();
+    mockGetIndexerReport.mockResolvedValue(makeIndexerReport());
+  });
+
   it('keeps GET /health/live cheap and independent of dependency-backed middleware', async () => {
     const response = await request(createApp()).get('/health/live');
 
@@ -81,7 +122,7 @@ describe('health endpoints', () => {
 
     expect(response.status).toBe(200);
     expect(response.body.status).toBe('pass');
-    expect(response.body.checks).toHaveLength(3);
+    expect(response.body.checks).toHaveLength(4);
   });
 
   it('returns valid JSON content type', async () => {
@@ -131,10 +172,15 @@ describe('health endpoints', () => {
       expect.objectContaining({ name: 'postgres', status: 'pass' }),
       expect.objectContaining({ name: 'redis', status: 'pass' }),
       expect.objectContaining({ name: 'soroban-rpc', status: 'pass' }),
+      expect.objectContaining({
+        name: 'indexer',
+        status: 'pass',
+        details: expect.objectContaining({ lagLedgers: 2, lagThresholdLedgers: 50 }),
+      }),
     ]);
   });
 
-  it.each<DependencyName>(['postgres', 'redis', 'soroban-rpc'])(
+  it.each<DependencyName>(['postgres', 'redis', 'soroban-rpc', 'indexer'])(
     'returns 503 and names %s when it is unavailable',
     async (failedDependency) => {
       const dependencies = healthyDependencies();
@@ -203,6 +249,121 @@ describe('health endpoints', () => {
     expect(dependencies.postgres).toHaveBeenCalledTimes(1);
     expect(dependencies.redis).toHaveBeenCalledTimes(1);
     expect(dependencies['soroban-rpc']).toHaveBeenCalledTimes(1);
+    expect(dependencies.indexer).toHaveBeenCalledTimes(1);
+  });
+
+  describe('indexer lag detection (#1749)', () => {
+    it('reports healthy with lag details when indexer is within thresholds', async () => {
+      mockGetIndexerReport.mockResolvedValueOnce(
+        makeIndexerReport({ lagLedgers: 10, latestLedger: 2000, lastProcessedLedger: 1990 }),
+      );
+      const dependencies = healthyDependencies();
+      dependencies.indexer = checkIndexerHealth;
+
+      const response = await buildHealthApp(dependencies).get('/health/ready');
+
+      expect(response.status).toBe(200);
+      expect(response.body.status).toBe('pass');
+      expect(response.body.checks).toContainEqual(
+        expect.objectContaining({
+          name: 'indexer',
+          status: 'pass',
+          details: expect.objectContaining({
+            lagLedgers: 10,
+            lagThresholdLedgers: 50,
+            latestLedger: 2000,
+            lastProcessedLedger: 1990,
+            stalled: false,
+          }),
+        }),
+      );
+    });
+
+    it('returns 503 with lag details when ledger lag exceeds threshold', async () => {
+      mockGetIndexerReport.mockResolvedValueOnce(
+        makeIndexerReport({
+          lagLedgers: 120,
+          lagThresholdLedgers: 50,
+          latestLedger: 2000,
+          lastProcessedLedger: 1880,
+          healthy: false,
+        }),
+      );
+      const dependencies = healthyDependencies();
+      dependencies.indexer = checkIndexerHealth;
+
+      const response = await buildHealthApp(dependencies).get('/health/ready');
+
+      expect(response.status).toBe(503);
+      expect(response.body.status).toBe('fail');
+      expect(response.body.checks).toContainEqual(
+        expect.objectContaining({
+          name: 'indexer',
+          status: 'fail',
+          message: expect.stringContaining('lag 120 ledgers exceeds threshold 50'),
+          details: expect.objectContaining({
+            lagLedgers: 120,
+            lagThresholdLedgers: 50,
+            latestLedger: 2000,
+            lastProcessedLedger: 1880,
+          }),
+        }),
+      );
+    });
+
+    it('returns 503 when time since last indexer sync exceeds maxLagMs', async () => {
+      mockGetIndexerReport.mockResolvedValueOnce(
+        makeIndexerReport({
+          lagLedgers: 5,
+          lagMs: 600_000,
+          maxLagMs: 300_000,
+          healthy: false,
+        }),
+      );
+      const dependencies = healthyDependencies();
+      dependencies.indexer = checkIndexerHealth;
+
+      const response = await buildHealthApp(dependencies).get('/health/ready');
+
+      expect(response.status).toBe(503);
+      expect(response.body.status).toBe('fail');
+      expect(response.body.checks).toContainEqual(
+        expect.objectContaining({
+          name: 'indexer',
+          status: 'fail',
+          message: expect.stringContaining('last sync 600000ms ago exceeds threshold 300000ms'),
+          details: expect.objectContaining({
+            lagMs: 600_000,
+            maxLagMs: 300_000,
+          }),
+        }),
+      );
+    });
+
+    it('returns 503 when the indexer cursor is stalled', async () => {
+      mockGetIndexerReport.mockResolvedValueOnce(
+        makeIndexerReport({
+          lagLedgers: 0,
+          stalled: true,
+          healthy: false,
+        }),
+      );
+      const dependencies = healthyDependencies();
+      dependencies.indexer = checkIndexerHealth;
+
+      const response = await buildHealthApp(dependencies).get('/health/ready');
+
+      expect(response.status).toBe(503);
+      expect(response.body.status).toBe('fail');
+      expect(response.body.checks).toContainEqual(
+        expect.objectContaining({
+          name: 'indexer',
+          status: 'fail',
+          message: expect.stringContaining('cursor stalled'),
+          details: expect.objectContaining({ stalled: true }),
+        }),
+      );
+    });
   });
 
   describe('error handling', () => {

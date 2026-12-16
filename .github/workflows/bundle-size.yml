@@ -6,6 +6,8 @@ on:
       - "frontend-scaffold/src/**"
       - "frontend-scaffold/package.json"
       - "frontend-scaffold/vite.config.ts"
+      - "frontend-scaffold/bundle-budgets.json"
+      - "frontend-scaffold/scripts/check-route-budgets.mjs"
       - ".github/workflows/bundle-size.yml"
   push:
     branches:
@@ -15,6 +17,8 @@ on:
       - "frontend-scaffold/src/**"
       - "frontend-scaffold/package.json"
       - "frontend-scaffold/vite.config.ts"
+      - "frontend-scaffold/bundle-budgets.json"
+      - "frontend-scaffold/scripts/check-route-budgets.mjs"
 
 jobs:
   bundle-size:
@@ -42,7 +46,11 @@ jobs:
       - name: Analyze bundle
         working-directory: frontend-scaffold
         run: node scripts/analyze-bundle.mjs
-        
+
+      - name: Check per-route bundle size budgets
+        working-directory: frontend-scaffold
+        run: npm run budget:routes
+
       - name: Run bundle size tests
         working-directory: frontend-scaffold
         run: npm test -- bundle-size.test.ts

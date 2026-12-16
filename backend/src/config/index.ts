@@ -44,6 +44,7 @@ export const config = {
   retention: {
     pruneCron: env.RETENTION_PRUNE_CRON,
     batchSize: env.RETENTION_BATCH_SIZE,
+    dryRun: env.RETENTION_DRY_RUN,
   },
 
   stellar: {
@@ -61,6 +62,7 @@ export const config = {
     pollIntervalMs: env.INDEXER_POLL_INTERVAL_MS,
     startLedger: env.INDEXER_START_LEDGER,
     lagThresholdLedgers: env.INDEXER_LAG_THRESHOLD_LEDGERS,
+    maxLagMs: env.INDEXER_MAX_LAG_MS,
     stallIntervals: env.INDEXER_STALL_INTERVALS,
     /** Confirmation depth before an event is projected (issue #1257). */
     finalityDepth: env.INDEXER_FINALITY_DEPTH,

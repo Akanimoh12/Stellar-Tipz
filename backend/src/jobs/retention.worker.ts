@@ -1,11 +1,15 @@
-import { Worker } from 'bullmq';
+import { Worker, type Job } from 'bullmq';
 import { config } from '../config/index.js';
 import { prisma, prismaIncludingDeleted } from '../db/prisma.js';
 import { bullConnection } from '../db/redis.js';
 import { recordRetentionPruned } from '../common/observability/metrics.js';
 import { logger } from '../common/utils/logger.js';
 import { attachDeadLetterHandler } from './deadLetter.js';
-import { getRetentionQueue, RETENTION_QUEUE } from './retention.queue.js';
+import {
+  getRetentionQueue,
+  RETENTION_QUEUE,
+  type RetentionJobData,
+} from './retention.queue.js';
 import { scheduleRepeatable } from './scheduler.js';
 
 export const RETENTION_DAYS = {
@@ -17,6 +21,7 @@ export const RETENTION_DAYS = {
 } as const;
 
 export interface RetentionRunResult {
+  dryRun: boolean;
   pruned: Record<string, number>;
   archivedEventLogs: number;
 }
@@ -78,14 +83,45 @@ async function archiveAndDeleteEventLogs(olderThan: Date, batchSize: number): Pr
 export async function runRetentionPrune(
   now = new Date(),
   batchSize = config.retention.batchSize,
+  dryRun = config.retention.dryRun,
 ): Promise<RetentionRunResult> {
   const pruned: Record<string, number> = {};
+  const notificationCutoff = cutoff(now, RETENTION_DAYS.notification);
+  const webhookDeliveryCutoff = cutoff(now, RETENTION_DAYS.webhookDelivery);
+  const analyticsDailyCutoff = cutoff(now, RETENTION_DAYS.analyticsDaily);
+  const eventLogCutoff = cutoff(now, RETENTION_DAYS.eventLog);
+
   const jobs = [
-    ['Notification', prismaIncludingDeleted.notification, { createdAt: { lt: cutoff(now, RETENTION_DAYS.notification) } }],
+    ['Notification', prismaIncludingDeleted.notification, { createdAt: { lt: notificationCutoff } }],
     ['AuthChallenge', prisma.authChallenge, { expiresAt: { lt: now } }],
-    ['WebhookDelivery', prisma.webhookDelivery, { createdAt: { lt: cutoff(now, RETENTION_DAYS.webhookDelivery) } }],
-    ['AnalyticsDaily', prisma.analyticsDaily, { date: { lt: cutoff(now, RETENTION_DAYS.analyticsDaily) } }],
+    ['WebhookDelivery', prisma.webhookDelivery, { createdAt: { lt: webhookDeliveryCutoff } }],
+    ['AnalyticsDaily', prisma.analyticsDaily, { date: { lt: analyticsDailyCutoff } }],
   ] as const;
+
+  if (dryRun) {
+    for (const [name, model, where] of jobs) {
+      pruned[name] = await model.count({ where: where as never });
+    }
+
+    const archivedEventLogs = await prisma.eventLog.count({
+      where: { createdAt: { lt: eventLogCutoff } },
+    });
+    pruned.EventLog = archivedEventLogs;
+
+    const totalEligible = Object.values(pruned).reduce((sum, count) => sum + count, 0);
+    logger.info(
+      {
+        dryRun: true,
+        asOf: now.toISOString(),
+        preview: pruned,
+        archivedEventLogs,
+        totalEligible,
+      },
+      'Data retention dry-run preview complete (no records deleted)',
+    );
+
+    return { dryRun: true, pruned, archivedEventLogs };
+  }
 
   for (const [name, model, where] of jobs) {
     const count = await deleteInBatches(model, where, batchSize);
@@ -93,19 +129,24 @@ export async function runRetentionPrune(
     recordRetentionPruned(name, count);
   }
 
-  const archivedEventLogs = await archiveAndDeleteEventLogs(cutoff(now, RETENTION_DAYS.eventLog), batchSize);
+  const archivedEventLogs = await archiveAndDeleteEventLogs(eventLogCutoff, batchSize);
   pruned.EventLog = archivedEventLogs;
   recordRetentionPruned('EventLog', archivedEventLogs);
 
-  return { pruned, archivedEventLogs };
+  return { dryRun: false, pruned, archivedEventLogs };
 }
 
 export function createRetentionWorker(): Worker {
-  const worker = new Worker(
+  const worker = new Worker<RetentionJobData>(
     RETENTION_QUEUE,
-    async () => {
-      const result = await runRetentionPrune();
-      logger.info(result, 'Data retention prune complete');
+    async (job: Job<RetentionJobData>) => {
+      const dryRun = job.data?.dryRun ?? config.retention.dryRun;
+      const result = await runRetentionPrune(new Date(), config.retention.batchSize, dryRun);
+      logger.info(
+        { jobId: job.id, ...result },
+        dryRun ? 'Data retention dry-run complete' : 'Data retention prune complete',
+      );
+      return result;
     },
     { connection: bullConnection },
   );
