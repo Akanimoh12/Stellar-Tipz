@@ -10,10 +10,18 @@ const CURSOR_TOPIC = 'tip_events';
 export interface IndexerMonitorReport {
   /** Lag (ledgers) between the chain head and the last processed ledger. */
   lagLedgers: number;
+  /** Configured maximum allowed ledger lag before reporting unhealthy. */
+  lagThresholdLedgers: number;
   /** Chain head ledger at the time of the last check. */
   latestLedger: number;
   /** Last ledger successfully processed by the indexer, or null if never advanced. */
   lastProcessedLedger: number | null;
+  /** Elapsed milliseconds since the last observed indexer sync, or null if unknown. */
+  lagMs: number | null;
+  /** Configured maximum allowed time lag (ms) since last sync before reporting unhealthy. */
+  maxLagMs: number;
+  /** ISO timestamp of the last observed indexer sync, or null if unknown. */
+  lastSyncedAt: string | null;
   /** True when the cursor is unchanged across the configured number of polls. */
   stalled: boolean;
   /** Records processed in the last completed tick. */
@@ -42,6 +50,7 @@ export interface ReorgObservation {
 // In-process counters. These are intentionally module-level so multiple poll
 // loops share a single view and the values survive individual ticks.
 let lastProcessedLedger: number | null = null;
+let lastSyncedAt: Date | null = null;
 let lastTickProcessed = 0;
 let eventsProcessedTotal = 0;
 let errorsTotal = 0;
@@ -61,6 +70,9 @@ export function recordIndexerTick(processed: number): void {
   // The caller passes the max ledger processed this tick via the projection hook.
   eventsProcessedTotal += processed;
   lastTickProcessed = processed;
+  if (processed > 0) {
+    lastSyncedAt = new Date();
+  }
 
   // Stall detection: if the processed ledger observation did not change across
   // the configured number of polls, the worker is likely crashed/blocked even
@@ -75,6 +87,7 @@ export function recordIndexerTick(processed: number): void {
 /** Marks a ledger as successfully processed (used by the projection hook). */
 export function noteProcessedLedger(ledger: number): void {
   lastProcessedLedger = Math.max(lastProcessedLedger ?? -1, ledger);
+  lastSyncedAt = new Date();
 }
 
 /** Records a single projection/processing failure. */
@@ -115,17 +128,29 @@ export async function getIndexerReport(): Promise<IndexerMonitorReport> {
   const latestLedger = await getLatestLedger();
   const lastProcessed = lastProcessedLedger;
   const lag = lastProcessed === null ? latestLedger : Math.max(0, latestLedger - lastProcessed);
+  const lagMs = lastSyncedAt ? Math.max(0, Date.now() - lastSyncedAt.getTime()) : null;
+  const lagThresholdLedgers = config.indexer.lagThresholdLedgers;
+  const maxLagMs = config.indexer.maxLagMs;
   const stalled = isStalled();
 
   if (stalled && lastTickProcessed > 0) {
     unchangedIntervals = 0; // not stalled if we actually processed events
   }
 
-  const healthy = !stalled && lag <= config.indexer.lagThresholdLedgers;
+  const lagLedgersExceeded = lag > lagThresholdLedgers;
+  const lagTimeExceeded = lagMs !== null && lagMs > maxLagMs;
+  const healthy = !stalled && !lagLedgersExceeded && !lagTimeExceeded;
 
-  if (!healthy && lag > config.indexer.lagThresholdLedgers) {
+  if (!healthy && (lagLedgersExceeded || lagTimeExceeded)) {
     logger.warn(
-      { lagLedgers: lag, latestLedger, lastProcessedLedger: lastProcessed },
+      {
+        lagLedgers: lag,
+        lagThresholdLedgers,
+        lagMs,
+        maxLagMs,
+        latestLedger,
+        lastProcessedLedger: lastProcessed,
+      },
       'Indexer lag exceeds threshold',
     );
   }
@@ -138,8 +163,12 @@ export async function getIndexerReport(): Promise<IndexerMonitorReport> {
 
   return {
     lagLedgers: lag,
+    lagThresholdLedgers,
     latestLedger,
     lastProcessedLedger: lastProcessed,
+    lagMs,
+    maxLagMs,
+    lastSyncedAt: lastSyncedAt ? lastSyncedAt.toISOString() : null,
     stalled,
     lastTickProcessed,
     eventsProcessedTotal,
@@ -172,6 +201,7 @@ export function getIndexerSnapshot(): {
 /** Reset module-level counters (test helper). */
 export function resetIndexerMonitor(): void {
   lastProcessedLedger = null;
+  lastSyncedAt = null;
   lastTickProcessed = 0;
   eventsProcessedTotal = 0;
   errorsTotal = 0;

@@ -7,6 +7,7 @@ export type HealthCheckResult = {
   status: 'pass' | 'fail';
   durationMs: number;
   message?: string;
+  details?: Record<string, unknown>;
 };
 
 export type HealthResponse = {
@@ -32,15 +33,33 @@ const DEFAULT_CACHE_TTL_MS = 5_000;
 
 class HealthCheckTimeoutError extends Error {}
 
+/**
+ * Error thrown by a dependency probe when it wants to surface a specific
+ * failure reason and structured diagnostic details in the health payload.
+ */
+export class HealthCheckError extends Error {
+  readonly details?: Record<string, unknown>;
+
+  constructor(message: string, details?: Record<string, unknown>) {
+    super(message);
+    this.name = 'HealthCheckError';
+    this.details = details;
+  }
+}
+
+function isDetailsRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 async function runWithTimeout(
   check: () => Promise<unknown>,
   name: DependencyName,
   timeoutMs: number,
-): Promise<void> {
+): Promise<unknown> {
   let timeout: ReturnType<typeof setTimeout> | undefined;
 
   try {
-    await Promise.race([
+    return await Promise.race([
       Promise.resolve().then(check),
       new Promise<never>((_, reject) => {
         timeout = setTimeout(() => {
@@ -67,16 +86,28 @@ export function createHealthService(
     const startedAt = Date.now();
 
     try {
-      await runWithTimeout(dependencies[name], name, checkTimeoutMs);
-      return { name, status: 'pass', durationMs: Date.now() - startedAt };
+      const result = await runWithTimeout(dependencies[name], name, checkTimeoutMs);
+      return {
+        name,
+        status: 'pass',
+        durationMs: Date.now() - startedAt,
+        ...(isDetailsRecord(result) ? { details: result } : {}),
+      };
     } catch (error) {
       logger.warn({ err: error, dependency: name }, 'Readiness dependency check failed');
+      const message =
+        error instanceof HealthCheckTimeoutError || error instanceof HealthCheckError
+          ? error.message
+          : `${name} is unavailable`;
+      const details =
+        error instanceof HealthCheckError && error.details ? { details: error.details } : {};
+
       return {
         name,
         status: 'fail',
         durationMs: Date.now() - startedAt,
-        message:
-          error instanceof HealthCheckTimeoutError ? error.message : `${name} is unavailable`,
+        message,
+        ...details,
       };
     }
   }

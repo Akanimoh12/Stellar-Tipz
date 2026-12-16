@@ -6,6 +6,8 @@ export const indexerEnvSchema = z.object({
   INDEXER_START_LEDGER: z.coerce.number().optional(),
   /** Ledgers behind the chain head after which /health/ready turns unhealthy. */
   INDEXER_LAG_THRESHOLD_LEDGERS: z.coerce.number().int().positive().default(50),
+  /** Maximum milliseconds since the last indexer sync before /health/ready turns unhealthy. */
+  INDEXER_MAX_LAG_MS: z.coerce.number().int().positive().default(300_000),
   /** Consecutive polls with an unchanged cursor that trigger a stall alert. */
   INDEXER_STALL_INTERVALS: z.coerce.number().int().positive().default(3),
   /**

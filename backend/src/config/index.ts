@@ -61,6 +61,7 @@ export const config = {
     pollIntervalMs: env.INDEXER_POLL_INTERVAL_MS,
     startLedger: env.INDEXER_START_LEDGER,
     lagThresholdLedgers: env.INDEXER_LAG_THRESHOLD_LEDGERS,
+    maxLagMs: env.INDEXER_MAX_LAG_MS,
     stallIntervals: env.INDEXER_STALL_INTERVALS,
     /** Confirmation depth before an event is projected (issue #1257). */
     finalityDepth: env.INDEXER_FINALITY_DEPTH,

@@ -76,4 +76,25 @@ describe('indexer monitor (issue #1258)', () => {
     expect(report.eventsProcessedTotal).toBe(8);
     expect(report.errorsTotal).toBe(1);
   });
+
+  it('marks unhealthy when time since last sync exceeds maxLagMs', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-08-26T00:00:00.000Z'));
+      const { getIndexerReport, noteProcessedLedger } = await load();
+      mockGetLatestLedger.mockResolvedValue(500);
+      noteProcessedLedger(500);
+
+      // Advance past the default 300_000ms threshold
+      vi.advanceTimersByTime(305_000);
+      const report = await getIndexerReport();
+
+      expect(report.lagLedgers).toBe(0);
+      expect(report.lagMs).toBeGreaterThan(report.maxLagMs);
+      expect(report.lastSyncedAt).toBe('2026-08-26T00:00:00.000Z');
+      expect(report.healthy).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
