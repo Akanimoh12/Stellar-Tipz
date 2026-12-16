@@ -57,7 +57,7 @@ jobs:
       - name: Install dependencies
         run: npm ci --legacy-peer-deps
 
-      - name: Regenerate baselines
+      - name: Regenerate baselines (light & dark themes)
         run: npx playwright test -c playwright.visual.config.ts --update-snapshots
 
       - name: Verify the new baselines are stable (3 runs each)
