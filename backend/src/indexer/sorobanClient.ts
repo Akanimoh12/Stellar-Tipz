@@ -56,6 +56,26 @@ export async function getLedgerHash(sequence: number): Promise<string | null> {
   return typeof body.hash === 'string' ? body.hash : null;
 }
 
+/** Raw Soroban RPC event fields required for decoding. */
+export interface RawSorobanEvent {
+  ledger: number;
+  txHash: string;
+  pagingToken: string;
+  topic: xdr.ScVal[];
+  value: xdr.ScVal;
+}
+
+/** Decode a single raw Soroban contract event into a JSON-safe `DecodedEvent`. */
+export function decodeRawEvent(event: RawSorobanEvent): DecodedEvent {
+  return {
+    ledger: event.ledger,
+    txHash: event.txHash,
+    pagingToken: event.pagingToken,
+    topic: decodeTopic(event.topic),
+    value: decodeValue(event.value),
+  };
+}
+
 /**
  * Fetch one page of contract events. Pass `pagingToken` to continue from a
  * previous page; otherwise events are read from `startLedger` forward.
@@ -72,13 +92,7 @@ export async function getEventsFrom(startLedger: number, pagingToken?: string): 
 
   return {
     latestLedger: res.latestLedger,
-    events: res.events.map((e) => ({
-      ledger: e.ledger,
-      txHash: e.txHash,
-      pagingToken: e.pagingToken,
-      topic: decodeTopic(e.topic),
-      value: decodeValue(e.value),
-    })),
+    events: res.events.map((e) => decodeRawEvent(e)),
   };
 }
 
@@ -91,7 +105,7 @@ export async function getEventsFrom(startLedger: number, pagingToken?: string): 
  * example, a profile registration from a profile update. A single-symbol topic
  * decodes to just that symbol.
  */
-function decodeTopic(topic: xdr.ScVal[]): string {
+export function decodeTopic(topic: xdr.ScVal[]): string {
   if (topic.length === 0) return 'unknown';
   try {
     return topic
@@ -106,7 +120,7 @@ function decodeTopic(topic: xdr.ScVal[]): string {
 }
 
 /** Event value decoded to JSON-safe primitives (BigInt -> decimal string). */
-function decodeValue(value: xdr.ScVal): unknown {
+export function decodeValue(value: xdr.ScVal): unknown {
   try {
     return toJsonSafe(scValToNative(value));
   } catch (err) {
@@ -116,7 +130,7 @@ function decodeValue(value: xdr.ScVal): unknown {
 }
 
 /** Recursively convert BigInt values to strings so the result is JSON-serializable. */
-function toJsonSafe(input: unknown): unknown {
+export function toJsonSafe(input: unknown): unknown {
   if (typeof input === 'bigint') return input.toString();
   if (Array.isArray(input)) return input.map(toJsonSafe);
   if (input && typeof input === 'object') {
