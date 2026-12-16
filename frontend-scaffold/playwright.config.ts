@@ -10,6 +10,7 @@ import { E2E_CONTRACT_ID, E2E_RPC_URL } from './e2e/fixtures/constants';
 export default defineConfig({
   testDir: '.',
   testMatch: ['e2e/**/*.spec.ts'],
+  outputDir: 'test-results',
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
@@ -21,7 +22,9 @@ export default defineConfig({
   ],
   use: {
     baseURL: 'http://localhost:3000',
-    trace: 'on-first-retry',
+    // Retain full traces on every CI failure (including first-attempt flakes)
+    // and capture failure screenshots/videos for debugging (#1757).
+    trace: process.env.CI ? 'retain-on-failure' : 'on-first-retry',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',
   },
