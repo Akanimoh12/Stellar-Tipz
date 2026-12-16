@@ -24,6 +24,8 @@
     "test:visual:flaky": "playwright test -c playwright.visual.config.ts --repeat-each 3",
     "test:visual:report": "node scripts/visual-report.mjs test-results/visual/results.json",
     "analyze": "npm run build && node scripts/analyze-bundle.mjs",
+    "budget:routes": "node scripts/check-route-budgets.mjs",
+    "check:bundle-budgets": "npm run build && npm run budget:routes",
     "size": "size-limit",
     "size:why": "size-limit --why",
     "prepare": "husky",
