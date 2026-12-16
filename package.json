@@ -28,6 +28,7 @@
     "docs:validate-links": "npx tsx scripts/validate-docs-links.ts",
     "docs:api-generate": "npx tsx scripts/generate-api-docs.ts",
     "docs:contract-generate": "npx tsx scripts/generate-contract-docs.ts",
+    "docs:contract-check": "npx tsx scripts/generate-contract-docs.ts --check",
     "canary:check": "cd backend && npx --no-install tsx ../scripts/check-canary-metrics.ts"
   },
   "repository": {
