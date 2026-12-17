@@ -9,6 +9,7 @@ import { z } from "zod";
 export const challengeSchema = z.object({
   stellarAddress: z.string().min(1, "Stellar address is required"),
   network: z.enum(["LOCAL", "TESTNET", "FUTURENET", "MAINNET"]).optional(),
+  origin: z.string().min(1, "Origin is required").max(2048).optional(),
 }).strict();
 
 export const verifySchema = z.object({
@@ -16,6 +17,7 @@ export const verifySchema = z.object({
   signature: z.string().min(1, "Signature is required"),
   challenge: z.string().min(1, "Challenge is required"),
   network: z.enum(["LOCAL", "TESTNET", "FUTURENET", "MAINNET"]).optional(),
+  origin: z.string().min(1, "Origin is required").max(2048).optional(),
 }).strict();
 
 export const refreshSchema = z.object({

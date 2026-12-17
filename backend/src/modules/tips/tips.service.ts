@@ -16,7 +16,14 @@ import { invalidateCreatorAnalytics } from '../analytics/analytics.cache.js';
 
 export type { TipResponseDto, TipAggregateByCreatorDto };
 
-export interface GetTipsParams {
+export interface TipFilters {
+  minAmount?: string;
+  maxAmount?: string;
+  from?: string;
+  to?: string;
+}
+
+export interface GetTipsParams extends TipFilters {
   cursor?: string;
   limit: number;
   address?: string;
@@ -24,6 +31,33 @@ export interface GetTipsParams {
   tokenCode?: string;
   startDate?: string;
   endDate?: string;
+}
+
+/** Builds the amount/date portion of the Prisma where clause for tip listings. */
+export function buildTipFilterWhere(filters: TipFilters): Record<string, unknown> {
+  const where: Record<string, unknown> = {};
+
+  const from = filters.from;
+  const to = filters.to;
+  if (from || to) {
+    const createdAtFilter: Record<string, Date> = {};
+    if (from) createdAtFilter.gte = new Date(from);
+    if (to) createdAtFilter.lte = new Date(to);
+    where.createdAt = createdAtFilter;
+  }
+
+  if (filters.minAmount !== undefined || filters.maxAmount !== undefined) {
+    const amountFilter: Record<string, bigint> = {};
+    if (filters.minAmount !== undefined) {
+      amountFilter.gte = BigInt(filters.minAmount);
+    }
+    if (filters.maxAmount !== undefined) {
+      amountFilter.lte = BigInt(filters.maxAmount);
+    }
+    where.amountStroops = amountFilter;
+  }
+
+  return where;
 }
 
 export interface PreparedTip {
@@ -61,16 +95,7 @@ export async function getPaginatedTips(
     where.tokenCode = params.tokenCode;
   }
 
-  if (params.startDate || params.endDate) {
-    const createdAtFilter: Record<string, Date> = {};
-    if (params.startDate) {
-      createdAtFilter.gte = new Date(params.startDate);
-    }
-    if (params.endDate) {
-      createdAtFilter.lte = new Date(params.endDate);
-    }
-    where.createdAt = createdAtFilter;
-  }
+  Object.assign(where, buildTipFilterWhere(params));
 
   const findManyArgs: Parameters<typeof prisma.tip.findMany>[0] = {
     where,
@@ -200,10 +225,15 @@ export async function getTipsReceivedByUsername(
   username: string,
   limit: number,
   cursor?: string,
+  filters: TipFilters = {},
 ): Promise<PaginatedTips> {
   const user = await prisma.user.findUnique({ where: { username } });
   if (!user || user.deletedAt) throw new NotFoundError('Profile not found');
-  return listTips({ toAddress: user.stellarAddress }, limit, cursor);
+  return listTips(
+    { toAddress: user.stellarAddress, ...buildTipFilterWhere(filters) },
+    limit,
+    cursor,
+  );
 }
 
 /** GET /users/me/tips/sent — tips sent by the authenticated user's address. */
@@ -211,8 +241,9 @@ export async function getTipsSentByAddress(
   fromAddress: string,
   limit: number,
   cursor?: string,
+  filters: TipFilters = {},
 ): Promise<PaginatedTips> {
-  return listTips({ fromAddress }, limit, cursor);
+  return listTips({ fromAddress, ...buildTipFilterWhere(filters) }, limit, cursor);
 }
 
 /**

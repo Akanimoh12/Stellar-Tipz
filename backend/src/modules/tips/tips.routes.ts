@@ -54,6 +54,37 @@ const paginationParameters = [
   },
 ];
 
+const filterParameters = [
+  {
+    name: 'minAmount',
+    in: 'query',
+    required: false,
+    schema: { type: 'string', pattern: '^\\d+$' },
+    description: 'Minimum tip amount in stroops (inclusive)',
+  },
+  {
+    name: 'maxAmount',
+    in: 'query',
+    required: false,
+    schema: { type: 'string', pattern: '^\\d+$' },
+    description: 'Maximum tip amount in stroops (inclusive)',
+  },
+  {
+    name: 'from',
+    in: 'query',
+    required: false,
+    schema: { type: 'string', format: 'date-time' },
+    description: 'Only tips created at or after this ISO 8601 timestamp',
+  },
+  {
+    name: 'to',
+    in: 'query',
+    required: false,
+    schema: { type: 'string', format: 'date-time' },
+    description: 'Only tips created at or before this ISO 8601 timestamp',
+  },
+];
+
 const tipResponseSchema = {
   type: 'object',
   properties: {
@@ -75,9 +106,10 @@ mergeOpenApiPaths({
     get: {
       tags: ['Tips'],
       summary: 'List tips with optional filtering',
-      description: 'Returns a cursor-paginated list of tips. Optionally filter by address and direction (sent/received). Use aggregate=creator to get tip totals per creator.',
+      description: 'Returns a cursor-paginated list of tips. Optionally filter by address, direction, amount range (stroops) and ISO 8601 date range. Use aggregate=creator to get tip totals per creator.',
       parameters: [
         ...paginationParameters,
+        ...filterParameters,
         {
           name: 'address',
           in: 'query',
@@ -346,6 +378,7 @@ mergeOpenApiPaths({
           description: 'Profile username',
         },
         ...paginationParameters,
+        ...filterParameters,
       ],
       responses: {
         '200': {
@@ -376,7 +409,7 @@ mergeOpenApiPaths({
       tags: ['Tips'],
       summary: 'List tips sent by the authenticated user',
       security: [{ bearerAuth: [] }],
-      parameters: paginationParameters,
+      parameters: [...paginationParameters, ...filterParameters],
       responses: {
         '200': {
           description: 'Tips sent',
