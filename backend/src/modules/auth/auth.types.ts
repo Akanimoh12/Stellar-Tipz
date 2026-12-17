@@ -46,6 +46,8 @@ export interface ChallengeResponse {
   networkPassphrase: string;
   /** Human-readable domain prefix to embed in the signed message. */
   domain: string;
+  /** Origin this challenge is bound to (defaults to AUTH_DOMAIN for legacy challenges). */
+  origin?: string;
 }
 
 export interface VerifyRequest {
@@ -53,6 +55,7 @@ export interface VerifyRequest {
   signature: string;
   challenge: string;
   network?: string;
+  origin?: string;
 }
 
 export interface RefreshRequest {

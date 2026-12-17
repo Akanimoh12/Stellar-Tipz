@@ -2,6 +2,37 @@ import { z } from 'zod';
 
 const tipMessageRegex = /^[\w\s.,!?'"@#$%&*()\-+=[\]{}:;<>/\\|`~\u00C0-\u024F]*$/u;
 
+/** Amount filters are stroops (strings, so large values never lose precision). */
+export const stroopsAmountSchema = z
+  .string()
+  .regex(/^\d+$/, 'Amount must be a string of digits (stroops)');
+
+export const tipDateSchema = z.string().datetime('Invalid date (must be ISO 8601)');
+
+/** `from`/`to` take precedence over the legacy `startDate`/`endDate` aliases. */
+export function validTipDateRange(query: {
+  from?: string;
+  to?: string;
+  startDate?: string;
+  endDate?: string;
+}): boolean {
+  const from = query.from ?? query.startDate;
+  const to = query.to ?? query.endDate;
+  return !from || !to || new Date(from) <= new Date(to);
+}
+
+export function validTipAmountRange(query: {
+  minAmount?: string;
+  maxAmount?: string;
+}): boolean {
+  const { minAmount, maxAmount } = query;
+  return (
+    minAmount === undefined ||
+    maxAmount === undefined ||
+    BigInt(minAmount) <= BigInt(maxAmount)
+  );
+}
+
 export const tipMessageSchema = z
   .string()
   .max(280, 'Message must be at most 280 characters')
@@ -50,10 +81,18 @@ export const tipsListQuerySchema = z.object({
   cursor: z.string().min(1, 'Invalid cursor').optional(),
   offset: z.coerce.number().int().min(0).optional(),
   tokenCode: z.string().max(10).optional(),
-  startDate: z.string().datetime('Invalid start date (must be ISO 8601)').optional(),
-  endDate: z.string().datetime('Invalid end date (must be ISO 8601)').optional(),
+  minAmount: stroopsAmountSchema.optional(),
+  maxAmount: stroopsAmountSchema.optional(),
+  from: tipDateSchema.optional(),
+  to: tipDateSchema.optional(),
+  startDate: tipDateSchema.optional(),
+  endDate: tipDateSchema.optional(),
 }).strict().refine((query) => query.cursor === undefined || query.offset === undefined, {
   message: 'cursor and offset cannot be used together',
+}).refine(validTipAmountRange, {
+  message: 'minAmount cannot be greater than maxAmount',
+}).refine(validTipDateRange, {
+  message: 'from cannot be after to',
 });
 
 export type TipsListQuery = z.infer<typeof tipsListQuerySchema>;
@@ -66,11 +105,19 @@ export const getTipsQuerySchema = z.object({
   address: z.string().regex(/^G[A-Z2-7]{55}$/, 'Invalid Stellar address').optional(),
   direction: z.enum(['sent', 'received']).optional(),
   tokenCode: z.string().max(10).optional(),
-  startDate: z.string().datetime('Invalid start date (must be ISO 8601)').optional(),
-  endDate: z.string().datetime('Invalid end date (must be ISO 8601)').optional(),
+  minAmount: stroopsAmountSchema.optional(),
+  maxAmount: stroopsAmountSchema.optional(),
+  from: tipDateSchema.optional(),
+  to: tipDateSchema.optional(),
+  startDate: tipDateSchema.optional(),
+  endDate: tipDateSchema.optional(),
   aggregate: z.enum(['creator']).optional(),
 }).strict().refine((query) => query.cursor === undefined || query.offset === undefined, {
   message: 'cursor and offset cannot be used together',
+}).refine(validTipAmountRange, {
+  message: 'minAmount cannot be greater than maxAmount',
+}).refine(validTipDateRange, {
+  message: 'from cannot be after to',
 });
 
 export type GetTipsQuery = z.infer<typeof getTipsQuerySchema>;

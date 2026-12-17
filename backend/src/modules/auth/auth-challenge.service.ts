@@ -66,6 +66,21 @@ const VERIFY_RATE_LIMIT_MAX_PER_IP = Number(
 );
 
 /**
+ * Per-address lockout after repeated failed signature verifications (#1885).
+ * Defaults keep the previous behaviour conservative; operators can tune via env.
+ */
+const MAX_FAILED_VERIFICATIONS = Number(
+  process.env.AUTH_MAX_FAILED_VERIFICATIONS ??
+    env.AUTH_MAX_FAILED_VERIFICATIONS ??
+    5,
+);
+const VERIFICATION_LOCKOUT_SECONDS = Number(
+  process.env.AUTH_VERIFICATION_LOCKOUT_SECONDS ??
+    env.AUTH_VERIFICATION_LOCKOUT_SECONDS ??
+    900,
+);
+
+/**
  * Fixed-window rate limiter backed by Redis INCR/EXPIRE.
  */
 async function checkAndIncrementRateLimit(
@@ -106,21 +121,90 @@ export function resolveNetworkPassphrase(network: string): string {
 }
 
 /**
+ * Canonicalises an origin so the same origin always produces the same signed
+ * message. Accepts either a bare domain (SEP-10 style, e.g. `tipz.app`) or an
+ * absolute http(s) origin (e.g. `https://tipz.app`). Paths/queries are rejected
+ * so a phishing page cannot smuggle its own URL into the challenge.
+ */
+export function normalizeOrigin(origin?: string): string | undefined {
+  if (typeof origin !== 'string' || origin.trim().length === 0) {
+    return undefined;
+  }
+  const trimmed = origin.trim();
+  if (/^https?:\/\//i.test(trimmed)) {
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      throw new BadRequestError('Invalid origin');
+    }
+    if (parsed.pathname !== '/' && parsed.pathname !== '') {
+      throw new BadRequestError('Invalid origin: paths are not allowed');
+    }
+    if (parsed.search || parsed.hash || parsed.username || parsed.password) {
+      throw new BadRequestError('Invalid origin');
+    }
+    return parsed.origin;
+  }
+  if (/^[a-z0-9.-]+(?::\d+)?$/i.test(trimmed)) {
+    return trimmed.toLowerCase();
+  }
+  throw new BadRequestError('Invalid origin');
+}
+
+/**
+ * Optional operator-configured origin allowlist. When unset, any well-formed
+ * origin may be bound to a challenge; origin mismatches are still rejected at
+ * verification time.
+ */
+export function resolveAllowedOrigins(): string[] {
+  const configured =
+    env.AUTH_CHALLENGE_ALLOWED_ORIGINS ??
+    process.env.AUTH_CHALLENGE_ALLOWED_ORIGINS;
+  if (!configured) return [];
+
+  return configured
+    .split(',')
+    .map((entry) => normalizeOrigin(entry))
+    .filter((entry): entry is string => entry !== undefined);
+}
+
+/** Validates an origin against the optional allowlist and returns its canonical form. */
+export function resolveRequestOrigin(origin?: string): string | undefined {
+  const canonical = normalizeOrigin(origin);
+  if (!canonical) return undefined;
+
+  const allowed = resolveAllowedOrigins();
+  if (allowed.length > 0 && !allowed.includes(canonical) && canonical !== AUTH_DOMAIN) {
+    throw new BadRequestError('Origin is not allowed');
+  }
+  return canonical;
+}
+
+/**
  * Builds the domain-bound message that the wallet must sign.
+ * The origin line binds the signature to the site that requested it, so a
+ * challenge signed on a phishing site cannot be replayed against the real API.
  */
 export function buildSignedMessage(
   stellarAddress: string,
   networkPassphrase: string,
   challenge: string,
   expiresAt: Date,
+  origin?: string,
 ): string {
-  return [
+  const lines = [
     AUTH_DOMAIN,
     `Wallet: ${stellarAddress}`,
     `Network: ${networkPassphrase}`,
     `Nonce: ${challenge}`,
     `Expires: ${expiresAt.toISOString()}`,
-  ].join('\n');
+  ];
+  const canonicalOrigin = normalizeOrigin(origin);
+  if (canonicalOrigin) {
+    lines.push(`Origin: ${canonicalOrigin}`);
+  }
+  return lines.join('\n');
 }
 
 /**
@@ -135,6 +219,71 @@ export function constantTimeCompare(a: string, b: string): boolean {
   return timingSafeEqual(Buffer.from(a), Buffer.from(b));
 }
 
+const failedVerificationKey = (address: string): string =>
+  `authchallenge:failedverify:${address}`;
+const lockoutKey = (address: string): string =>
+  `authchallenge:lockout:${address}`;
+
+export interface VerificationLockout {
+  locked: boolean;
+  retryAfterSeconds: number;
+}
+
+/**
+ * Reads the current per-address lockout remaining time. Stored as the epoch
+ * millisecond expiry so no extra Redis command (TTL) is required (#1885).
+ */
+export async function getVerificationLockout(
+  address: string,
+): Promise<VerificationLockout> {
+  const raw = await redis.get(lockoutKey(address));
+  if (!raw) return { locked: false, retryAfterSeconds: 0 };
+
+  const lockedUntil = Number(raw);
+  const retryAfterSeconds = Number.isFinite(lockedUntil)
+    ? Math.max(1, Math.ceil((lockedUntil - Date.now()) / 1000))
+    : 0;
+  return {
+    locked: retryAfterSeconds > 0,
+    retryAfterSeconds,
+  };
+}
+
+/** Rejects requests from an address that is still in its verification cooldown. */
+export async function assertVerificationAllowed(address: string): Promise<void> {
+  const lockout = await getVerificationLockout(address);
+  if (lockout.locked) {
+    logger.warn({ address, retryAfterSeconds: lockout.retryAfterSeconds }, 'Auth verification locked');
+    throw new TooManyRequestsError(
+      `Account temporarily locked after too many failed signature attempts. Try again in ${lockout.retryAfterSeconds} seconds.`,
+      { reason: 'SIGNATURE_FAILURE_LOCKOUT', retryAfterSeconds: lockout.retryAfterSeconds },
+    );
+  }
+}
+
+/** Records one failed signature attempt and locks the address once the limit is reached. */
+export async function recordFailedVerification(address: string): Promise<void> {
+  const failures = await redis.incr(failedVerificationKey(address));
+  if (failures === 1) {
+    await redis.expire(failedVerificationKey(address), VERIFICATION_LOCKOUT_SECONDS);
+  }
+
+  if (failures >= MAX_FAILED_VERIFICATIONS) {
+    await redis.setex(
+      lockoutKey(address),
+      VERIFICATION_LOCKOUT_SECONDS,
+      String(Date.now() + VERIFICATION_LOCKOUT_SECONDS * 1000),
+    );
+    await redis.del(failedVerificationKey(address));
+    logger.warn({ address, failures }, 'Auth verification address locked');
+  }
+}
+
+/** Clears the failure counter and any active lockout after a successful verification. */
+export async function resetFailedVerifications(address: string): Promise<void> {
+  await redis.del(failedVerificationKey(address), lockoutKey(address));
+}
+
 /**
  * Creates an authentication challenge for a Stellar wallet address.
  */
@@ -142,10 +291,13 @@ export async function createChallenge(
   stellarAddress: string,
   network: string | undefined,
   requestIp = 'unknown',
+  origin?: string,
 ): Promise<ChallengeResponse> {
   const boundNetwork = network || env.STELLAR_NETWORK;
   const networkPassphrase = resolveNetworkPassphrase(boundNetwork);
+  const boundOrigin = resolveRequestOrigin(origin);
 
+  await assertVerificationAllowed(stellarAddress);
   await checkAndIncrementRateLimit(
     'challenge:addr',
     stellarAddress,
@@ -171,6 +323,7 @@ export async function createChallenge(
     where: {
       stellarAddress,
       network: boundNetwork,
+      origin: boundOrigin ?? null,
       usedAt: null,
       expiresAt: { gt: new Date() },
     },
@@ -178,7 +331,7 @@ export async function createChallenge(
 
   if (existingChallenge) {
     logger.info(
-      { stellarAddress, network: boundNetwork },
+      { stellarAddress, network: boundNetwork, origin: boundOrigin },
       'Returning existing challenge',
     );
     return {
@@ -187,6 +340,7 @@ export async function createChallenge(
       network: existingChallenge.network,
       networkPassphrase,
       domain: AUTH_DOMAIN,
+      origin: existingChallenge.origin ?? boundOrigin ?? AUTH_DOMAIN,
     };
   }
 
@@ -198,6 +352,7 @@ export async function createChallenge(
         where: {
           stellarAddress,
           network: boundNetwork,
+          origin: boundOrigin ?? null,
           usedAt: null,
           expiresAt: { gt: new Date() },
         },
@@ -209,6 +364,7 @@ export async function createChallenge(
           network: existing.network,
           networkPassphrase,
           domain: AUTH_DOMAIN,
+          origin: existing.origin ?? boundOrigin ?? AUTH_DOMAIN,
         };
       }
 
@@ -222,12 +378,13 @@ export async function createChallenge(
           stellarAddress,
           challenge,
           network: boundNetwork,
+          origin: boundOrigin,
           expiresAt,
         },
       });
 
       logger.info(
-        { stellarAddress, network: boundNetwork },
+        { stellarAddress, network: boundNetwork, origin: boundOrigin },
         'Created new auth challenge',
       );
 
@@ -237,6 +394,7 @@ export async function createChallenge(
         network: boundNetwork,
         networkPassphrase,
         domain: AUTH_DOMAIN,
+        origin: boundOrigin ?? AUTH_DOMAIN,
       };
     },
     {
@@ -257,10 +415,13 @@ export async function verifyChallenge(
   network: string | undefined,
   requestIp = 'unknown',
   metadata: SessionMetadata = { device: 'Unknown device', ipAddress: 'unknown' },
+  origin?: string,
 ): Promise<TokenPair> {
   const expectedNetwork = network || env.STELLAR_NETWORK;
   resolveNetworkPassphrase(expectedNetwork); // throws BadRequestError if unsupported
+  const requestOrigin = resolveRequestOrigin(origin);
 
+  await assertVerificationAllowed(stellarAddress);
   await checkAndIncrementRateLimit(
     'verify:addr',
     stellarAddress,
@@ -288,6 +449,17 @@ export async function verifyChallenge(
     throw new BadRequestError('Challenge network mismatch');
   }
 
+  // A challenge is signed for one specific origin. Reject a signature replayed
+  // from another site (including a missing origin for newer challenges).
+  const boundOrigin = authChallenge.origin as string | null | undefined;
+  const originMismatch = boundOrigin
+    ? !requestOrigin || !constantTimeCompare(boundOrigin, requestOrigin)
+    : !!requestOrigin && !constantTimeCompare(AUTH_DOMAIN, requestOrigin);
+  if (originMismatch) {
+    await recordFailedVerification(stellarAddress);
+    throw new BadRequestError('Challenge origin mismatch');
+  }
+
   if (authChallenge.usedAt) {
     throw new ConflictError('Challenge already used');
   }
@@ -302,6 +474,7 @@ export async function verifyChallenge(
     networkPassphrase,
     challenge,
     authChallenge.expiresAt,
+    authChallenge.origin ?? undefined,
   );
 
   const isValidSignature = verifyEd25519Signature(
@@ -311,8 +484,11 @@ export async function verifyChallenge(
   );
 
   if (!isValidSignature) {
+    await recordFailedVerification(stellarAddress);
     throw new UnauthorizedError('Invalid signature');
   }
+
+  await resetFailedVerifications(stellarAddress);
 
   const { user, refreshToken: newRefreshToken, sessionId, registered } = await prisma.$transaction(
     async (tx) => {
