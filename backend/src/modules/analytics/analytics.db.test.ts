@@ -111,6 +111,21 @@ describe.skipIf(!TEST_DATABASE_URL)('analytics SQL on Postgres (live)', () => {
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
     const volume = received.reduce((sum, t) => sum + t.amount, 0n);
 
+    const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+    const recentByTipper = new Map<string, number>();
+    for (const tip of tips) {
+      if (
+        tip.to === 'GCREATORA' &&
+        tip.status === 'CONFIRMED' &&
+        tip.createdAt.getTime() >= cutoff &&
+        tip.createdAt.getTime() <= Date.now()
+      ) {
+        recentByTipper.set(tip.from, (recentByTipper.get(tip.from) ?? 0) + 1);
+      }
+    }
+    const recentTippers = recentByTipper.size;
+    const repeatTippers = [...recentByTipper.values()].filter((count) => count >= 2).length;
+
     expect(result.summary).toEqual({
       totalTipsReceived: received.length,
       totalVolumeReceived: volume.toString(),
@@ -118,6 +133,7 @@ describe.skipIf(!TEST_DATABASE_URL)('analytics SQL on Postgres (live)', () => {
       averageTipSize: (volume / BigInt(received.length)).toString(),
       firstTipDate: received[0].createdAt.toISOString().slice(0, 10),
       lastTipDate: received[received.length - 1].createdAt.toISOString().slice(0, 10),
+      repeatTipperRate: recentTippers > 0 ? Number((repeatTippers / recentTippers).toFixed(4)) : 0,
     });
 
     const series = new Map<string, { count: number; volume: bigint; tippers: Set<string> }>();

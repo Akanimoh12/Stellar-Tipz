@@ -232,7 +232,7 @@ pub fn process_pending_refunds_from(
     crate::admin::require_not_paused(env)?;
 
     let pending_count = storage::get_pending_refund_count(env);
-    if pending_count == 0 || cursor >= pending_count {
+    if pending_count == 0 {
         return Ok((0, 0));
     }
 
@@ -244,7 +244,10 @@ pub fn process_pending_refunds_from(
     let config = storage::get_refund_config(env);
     let now = env.ledger().timestamp();
     let mut processed = 0_u32;
-    let mut index = cursor;
+    // Pending entries are swap-removed as they are processed, so a resume
+    // cursor can point past the compacted list. Restart from the front rather
+    // than skipping the remaining pending requests.
+    let mut index = if cursor >= pending_count { 0 } else { cursor };
 
     while index < pending_count && processed < bounded_limit {
         let Some(tip_id) = storage::get_pending_refund_tip_id(env, index) else {
@@ -260,6 +263,7 @@ pub fn process_pending_refunds_from(
                     emit_refund_auto_approved(env, tip_id, &request.tipper, request.refund_amount);
                     storage::remove_pending_refund_tip_id(env, tip_id);
                     processed += 1;
+                    index += 1;
                     continue;
                 }
             }
@@ -334,8 +338,16 @@ fn process_refund_internal(
     // Update creator's profile (reduce balance and stats)
     let mut creator_profile = storage::get_profile(env, &request.creator);
 
-    // Reduce creator's balance by the original tip amount
-    creator_profile.balance = creator_profile.balance.saturating_sub(request.amount);
+    // A creator may have withdrawn part of the tip; never refund more than
+    // remains in their balance.
+    let refund_payout = request.refund_amount.min(creator_profile.balance);
+    request.refund_amount = refund_payout;
+
+    // Reduce creator's balance by the original tip amount, never below zero.
+    creator_profile.balance = creator_profile
+        .balance
+        .saturating_sub(request.amount)
+        .max(0);
 
     // Reduce total tips received and count
     creator_profile.total_tips_received = creator_profile
@@ -354,12 +366,7 @@ fn process_refund_internal(
 
     // Transfer refund amount to tipper
     let contract_address = env.current_contract_address();
-    token::transfer_xlm(
-        env,
-        &contract_address,
-        &request.tipper,
-        request.refund_amount,
-    )?;
+    token::transfer_xlm(env, &contract_address, &request.tipper, refund_payout)?;
 
     // Non-refundable fee stays in contract (already collected)
 

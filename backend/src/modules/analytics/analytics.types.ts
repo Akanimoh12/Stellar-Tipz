@@ -93,6 +93,8 @@ export interface CreatorAnalyticsSummary {
   averageTipSize: string;
   firstTipDate: string | null;
   lastTipDate: string | null;
+  /** Share (0-1) of the creator's last-30-day tippers who tipped at least twice. */
+  repeatTipperRate: number;
 }
 
 /** Top tipper to a specific creator. */

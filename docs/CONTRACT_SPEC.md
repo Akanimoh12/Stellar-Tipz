@@ -26,7 +26,7 @@ credit scoring, and leaderboard state directly on Soroban.
 pub struct Profile {
     pub owner: Address,            // Stellar address of the creator
     pub username: String,          // Unique username (3-32 chars, lowercase)
-    pub display_name: String,      // Display name (1-64 chars)
+    pub display_name: String,      // Display name (1-50 bytes, no leading/trailing whitespace)
     pub bio: String,               // Bio (0-280 chars)
     pub image_url: String,         // Profile image URL or IPFS CID
     pub x_handle: String,          // X handle
@@ -334,7 +334,7 @@ To prevent denial-of-service attacks, the contract enforces maximum size limits 
 | `Subscription` (per subscriber)     | 20          | `MAX_SUBSCRIPTIONS_PER_SUBSCRIBER`| `subscription::create`           |
 | `Leaderboard` (per period)          | 50          | `MAX_LEADERBOARD_SIZE`            | `leaderboard::update_entries`    |
 | Message length                      | 200 chars   | `MAX_MESSAGE_LENGTH`              | `tips::send_tip`                 |
-| Display name length                 | 30 chars    | `MAX_DISPLAY_NAME_LENGTH`         | `profile::register_profile`      |
+| Display name length                 | 50 bytes    | `MAX_DISPLAY_NAME_LENGTH`         | `profile::register_profile`      |
 | Bio length                          | 500 chars   | `MAX_BIO_LENGTH`                  | `profile::update_creator_config` |
 | Username length                     | 1-32 chars  | `MIN/MAX_USERNAME_LENGTH`         | `profile::register_profile`      |
 

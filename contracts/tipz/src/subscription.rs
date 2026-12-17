@@ -2,7 +2,7 @@ use soroban_sdk::{Address, Env, String, Vec};
 
 use crate::errors::ContractError;
 use crate::events;
-use crate::storage::{self, DataKey, ExtendedDataKey};
+use crate::storage::{self, ExtendedDataKey};
 use crate::tips;
 use crate::types::Subscription;
 
@@ -40,7 +40,7 @@ pub fn create_subscription(
     if ![1, 7, 30].contains(&interval_days) {
         return Err(ContractError::InvalidInput);
     }
-    let sub_key = DataKey::Subscription(subscriber.clone(), creator.clone());
+    let sub_key = ExtendedDataKey::Subscription(subscriber.clone(), creator.clone());
     let existing: Option<Subscription> = env.storage().persistent().get(&sub_key);
     if let Some(ref current) = existing {
         if current.active {
@@ -50,7 +50,7 @@ pub fn create_subscription(
                 return Err(ContractError::InvalidInput);
             }
             env.storage().persistent().set(
-                &DataKey::SubscriptionChange(subscriber.clone(), creator.clone()),
+                &ExtendedDataKey::SubscriptionChange(subscriber.clone(), creator.clone()),
                 &(amount, interval_days),
             );
             events::emit_subscription_change(
@@ -83,12 +83,13 @@ pub fn create_subscription(
         active: true,
     };
 
-    let sub_key = ExtendedDataKey::Subscription(subscriber.clone(), creator.clone());
     env.storage().persistent().set(&sub_key, &sub);
 
     // Update indices
-    add_subscriber_to_creator(env, &creator, &subscriber);
-    add_creator_to_subscriber(env, &subscriber, &creator);
+    if existing.is_none() {
+        add_subscriber_to_creator(env, &creator, &subscriber);
+        add_creator_to_subscriber(env, &subscriber, &creator);
+    }
     storage::bump_subscription_ttl(env, &subscriber, &creator);
 
     // Add to active subscriptions list
@@ -123,12 +124,10 @@ pub fn cancel_subscription(
 
     // Recurring tips are donations: cancellation stops future charges, with no
     // automatic refund of completed tips. Pending changes are discarded.
-    env.storage()
-        .persistent()
-        .remove(&DataKey::SubscriptionChange(
-            subscriber.clone(),
-            creator.clone(),
-        ));
+    env.storage().persistent().remove(&ExtendedDataKey::SubscriptionChange(
+        subscriber.clone(),
+        creator.clone(),
+    ));
     sub.active = false;
     env.storage().persistent().set(&sub_key, &sub);
     storage::bump_subscription_ttl(env, &subscriber, &creator);
@@ -158,11 +157,11 @@ pub fn execute_subscriptions(env: &Env, limit: u32) -> Result<u32, ContractError
             break;
         }
 
-        let sub_key = DataKey::Subscription(subscriber.clone(), creator.clone());
+        let sub_key = ExtendedDataKey::Subscription(subscriber.clone(), creator.clone());
         if let Some(mut sub) = env
             .storage()
             .persistent()
-            .get::<DataKey, Subscription>(&sub_key)
+            .get::<ExtendedDataKey, Subscription>(&sub_key)
         {
             if sub.active && now >= sub.next_due {
                 // Attempt to execute the due subscription
@@ -170,6 +169,7 @@ pub fn execute_subscriptions(env: &Env, limit: u32) -> Result<u32, ContractError
                     Ok(_) => {
                         charged_count += 1;
                         env.storage().persistent().set(&sub_key, &sub);
+                        storage::bump_subscription_ttl(env, &subscriber, &creator);
                         events::emit_subscription_executed(
                             env,
                             &subscriber,
@@ -214,32 +214,30 @@ pub fn execute_due_subscription(
     if now >= sub.next_due {
         execute_due_subscription_internal(env, &mut sub, now)?;
         env.storage().persistent().set(&sub_key, &sub);
+        storage::bump_subscription_ttl(env, &subscriber, &creator);
         events::emit_subscription_executed(
             env,
             &subscriber,
             &creator,
             sub.amount,
-            &String::from_str(env, "Recurring Tip"),
-            false, // Subscriptions are not anonymous
-            false, // Subscription messages are not encrypted
-        )?;
+            sub.interval_days,
+            sub.next_due,
+        );
     }
 
-        // Update next_due
-        sub.next_due = now + (sub.interval_days as u64 * 86400);
-        env.storage().persistent().set(&sub_key, &sub);
-        storage::bump_subscription_ttl(env, &subscriber, &creator);
+    Ok(())
+}
 
 fn execute_due_subscription_internal(
     env: &Env,
     sub: &mut Subscription,
     _now: u64,
 ) -> Result<(), ContractError> {
-    let change_key = DataKey::SubscriptionChange(sub.subscriber.clone(), sub.creator.clone());
+    let change_key = ExtendedDataKey::SubscriptionChange(sub.subscriber.clone(), sub.creator.clone());
     if let Some((amount, interval)) = env
         .storage()
         .persistent()
-        .get::<DataKey, (i128, u32)>(&change_key)
+        .get::<ExtendedDataKey, (i128, u32)>(&change_key)
     {
         sub.amount = amount;
         sub.interval_days = interval;
@@ -277,12 +275,12 @@ pub fn get_subscriptions(env: &Env, subscriber: Address) -> Vec<Subscription> {
         if let Some(creator) = env
             .storage()
             .persistent()
-            .get(&ExtendedDataKey::SubscriberSub(subscriber.clone(), i))
+            .get::<ExtendedDataKey, Address>(&ExtendedDataKey::SubscriberSub(subscriber.clone(), i))
         {
             if let Some(sub) = env
                 .storage()
                 .persistent()
-                .get::<DataKey, Subscription>(&DataKey::Subscription(subscriber.clone(), creator.clone()))
+                .get::<ExtendedDataKey, Subscription>(&ExtendedDataKey::Subscription(subscriber.clone(), creator.clone()))
             {
                 if sub.active {
                     storage::bump_subscription_ttl(env, &subscriber, &creator);
@@ -305,12 +303,12 @@ pub fn get_subscribers(env: &Env, creator: Address) -> Vec<Subscription> {
         if let Some(subscriber) = env
             .storage()
             .persistent()
-            .get(&ExtendedDataKey::CreatorSub(creator.clone(), i))
+            .get::<ExtendedDataKey, Address>(&ExtendedDataKey::CreatorSub(creator.clone(), i))
         {
             if let Some(sub) = env
                 .storage()
                 .persistent()
-                .get(&DataKey::Subscription(subscriber.clone(), creator.clone()))
+                .get::<ExtendedDataKey, Subscription>(&ExtendedDataKey::Subscription(subscriber.clone(), creator.clone()))
             {
                 storage::bump_subscription_ttl(env, &subscriber, &creator);
                 result.push_back(sub);

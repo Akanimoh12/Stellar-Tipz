@@ -4,6 +4,7 @@
 #![cfg(test)]
 
 use proptest::prelude::*;
+use std::{format, vec::Vec};
 use soroban_sdk::{testutils::Address as _, token, Address, Env, String};
 
 use crate::{TipzContract, TipzContractClient};
@@ -78,6 +79,8 @@ proptest! {
                         &message,
                         &false,
                         &false,
+                        &None,
+                        &None,
                     );
                 }
                 Action::Withdraw { creator, amount } => {
@@ -87,7 +90,7 @@ proptest! {
 
             let owed: i128 = creators
                 .iter()
-                .map(|c| client.get_profile(c).balance)
+                .map(|c| client.get_profile(c).profile.balance)
                 .sum();
             prop_assert_eq!(owed, token_client.balance(&contract_id));
         }

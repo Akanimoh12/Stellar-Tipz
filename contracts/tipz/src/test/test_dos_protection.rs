@@ -186,7 +186,7 @@ fn test_message_length_bounded() {
         &2_000_000_i128,
         &valid_msg,
         &false,
-        &false,
+        &false, &None, &None,
     );
     assert!(result.is_ok());
 
@@ -198,7 +198,7 @@ fn test_message_length_bounded() {
         &2_000_000_i128,
         &long_msg,
         &false,
-        &false,
+        &false, &None, &None,
     );
     assert_eq!(result2, Err(Ok(ContractError::MessageTooLong)));
 }
@@ -437,7 +437,7 @@ fn test_leaderboard_size_bounded() {
         &100_000_000_i128,
         &String::from_str(&env, "big tip"),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     // After update, the leaderboard should be capped at MAX_LEADERBOARD_SIZE
@@ -507,7 +507,7 @@ fn test_cleanup_inactive_profile_with_balance_rejected() {
         &2_000_000_i128,
         &String::from_str(&env, "tip"),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     // Advance time past the inactivity threshold

@@ -73,7 +73,7 @@ fn test_anonymous_tip_redacts_sender_in_creator_history() {
         &1_000_000,
         &String::from_str(&env, "Great work!"),
         &true,
-        &false,
+        &false, &None, &None,
     );
 
     let history = client.get_recent_tips(&creator, &10, &0);
@@ -107,7 +107,7 @@ fn test_anonymous_tip_get_tip_redacts_sender() {
         &1_000_000,
         &String::from_str(&env, "Great work!"),
         &true,
-        &false,
+        &false, &None, &None,
     );
 
     // First stored tip has ID 0.
@@ -136,7 +136,7 @@ fn test_tipper_sees_own_anonymous_tip() {
         &1_000_000,
         &String::from_str(&env, "Great work!"),
         &true,
-        &false,
+        &false, &None, &None,
     );
 
     let my_tips = client.get_tips_by_tipper(&tipper, &10);
@@ -168,7 +168,7 @@ fn test_non_anonymous_tip_exposes_sender() {
         &1_000_000,
         &String::from_str(&env, "Great work!"),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     let history = client.get_recent_tips(&creator, &10, &0);
@@ -203,7 +203,7 @@ fn test_mixed_anonymous_and_public_tips() {
         &1_000_000,
         &String::from_str(&env, "Anonymous support"),
         &true,
-        &false,
+        &false, &None, &None,
     );
 
     // ...then a public tip (newest first => index 0).
@@ -213,7 +213,7 @@ fn test_mixed_anonymous_and_public_tips() {
         &2_000_000,
         &String::from_str(&env, "Public support"),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     let history = client.get_recent_tips(&creator, &10, &0);
@@ -252,7 +252,7 @@ fn test_pseudonym_stability_and_uniqueness() {
         &1_000_000,
         &String::from_str(&env, ""),
         &true,
-        &false,
+        &false, &None, &None,
     );
     client.send_tip(
         &tipper_a,
@@ -260,7 +260,7 @@ fn test_pseudonym_stability_and_uniqueness() {
         &1_000_000,
         &String::from_str(&env, ""),
         &true,
-        &false,
+        &false, &None, &None,
     );
     client.send_tip(
         &tipper_a,
@@ -268,7 +268,7 @@ fn test_pseudonym_stability_and_uniqueness() {
         &1_000_000,
         &String::from_str(&env, ""),
         &true,
-        &false,
+        &false, &None, &None,
     );
     client.send_tip(
         &tipper_b,
@@ -276,7 +276,7 @@ fn test_pseudonym_stability_and_uniqueness() {
         &1_000_000,
         &String::from_str(&env, ""),
         &true,
-        &false,
+        &false, &None, &None,
     );
 
     let c1_history = client.get_recent_tips(&creator1, &10, &0);
@@ -320,7 +320,7 @@ fn test_refund_of_anonymous_tip_resolves_real_sender() {
         &1_000_000,
         &String::from_str(&env, "Great work!"),
         &true,
-        &false,
+        &false, &None, &None,
     );
 
     // The tipper can still reference their own tip despite public redaction.

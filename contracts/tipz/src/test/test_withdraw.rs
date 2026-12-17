@@ -58,6 +58,7 @@ fn setup_env() -> (
         balance: 100_000_000, // 10 XLM
         registered_at: now,
         updated_at: now,
+        last_active_at: now,
         verification: crate::types::VerificationStatus::default(),
         domain: String::from_str(&env, ""),
         domain_verified: false,
@@ -374,27 +375,27 @@ fn test_withdraw_fee_rounding() {
 
     let token_client = token::TokenClient::new(&env, &sac);
 
-    // Test with an amount that doesn't divide evenly
-    // 10_007 stroops at 200 bps (2%) = 200.14 → rounds down to 200
+    // Test with an amount that doesn't divide evenly and clears the withdrawal minimum.
+    // 1_000_007 stroops at 200 bps (2%) = 20_000.14 → rounds down to 20_000
     env.as_contract(&contract_id, || {
         let mut profile = storage::get_profile(&env, &creator);
-        profile.balance = 10_007;
+        profile.balance = 1_000_007;
         storage::set_profile(&env, &profile);
     });
 
     let creator_balance_before = token_client.balance(&creator);
     let collector_balance_before = token_client.balance(&fee_collector);
 
-    client.withdraw_tips(&creator, &10_007);
+    client.withdraw_tips(&creator, &1_000_007);
 
-    // Fee should be 200 (rounded down from 200.14)
-    // Net should be 9_807
+    // Fee should be 20_000 (rounded down from 20_000.14)
+    // Net should be 980_007
     let fee_received = token_client.balance(&fee_collector) - collector_balance_before;
     let net_received = token_client.balance(&creator) - creator_balance_before;
 
-    assert_eq!(fee_received, 200);
-    assert_eq!(net_received, 9_807);
-    assert_eq!(fee_received + net_received, 10_007); // Invariant: fee + net = amount
+    assert_eq!(fee_received, 20_000);
+    assert_eq!(net_received, 980_007);
+    assert_eq!(fee_received + net_received, 1_000_007); // Invariant: fee + net = amount
 }
 
 #[test]

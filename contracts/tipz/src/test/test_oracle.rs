@@ -11,7 +11,7 @@
 
 use soroban_sdk::{
     contract, contractimpl,
-    testutils::Address as _,
+    testutils::{Address as _, Ledger as _},
     Address, Env, String,
 };
 
@@ -115,8 +115,6 @@ fn fresh_price_converts_correctly() {
     });
 
     env.as_contract(&contract_id, || {
-        set_token_oracle(&env, &Address::generate(&env), &token, &oracle_id)
-            .expect("set oracle failed");
         // We bypass admin check in storage directly for the test.
         storage::set_token_oracle_address(&env, &token, &oracle_id);
 
@@ -136,6 +134,7 @@ fn stale_price_rejected() {
     let oracle_id = deploy_mock_oracle(&env);
 
     // Price updated_at is far in the past (beyond ORACLE_PRICE_MAX_AGE_SECS).
+    env.ledger().set_timestamp(ORACLE_PRICE_MAX_AGE_SECS + 100);
     let now = env.ledger().timestamp();
     let stale_updated_at = now.saturating_sub(ORACLE_PRICE_MAX_AGE_SECS + 1);
     let price = OraclePrice {

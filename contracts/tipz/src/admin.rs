@@ -10,7 +10,14 @@ use crate::credit;
 use crate::errors::ContractError;
 use crate::events;
 use crate::storage::{self, DataKey, ExtendedDataKey};
-use crate::types::{AdminChangeHistoryEntry, AdminChangeProposal, BatchSkip};
+use crate::types::{
+    AdminAuditEntry, AdminChangeHistoryEntry, AdminChangeProposal, BatchSkip,
+};
+
+/// Documented minimum fee-change delay in ledgers.
+pub const MIN_FEE_CHANGE_DELAY_LEDGERS: u32 = 24;
+/// Default fee-change delay in ledgers.
+pub const DEFAULT_FEE_CHANGE_DELAY_LEDGERS: u32 = 24 * 12;
 
 pub fn u32_to_string(env: &Env, val: u32) -> String {
     let mut buf = [0u8; 10];

@@ -135,7 +135,7 @@ fn test_fee_collector_only_receives_fees_on_withdrawal() {
         &100_000_000_i128,
         &String::from_str(&ctx.env, "tip"),
         &false,
-        &false,
+        &false, &None, &None,
     );
     // Withdraw; fee goes to fee_collector, not arbitrary address
     ctx.client.withdraw_tips(&ctx.creator, &50_000_000_i128);
@@ -198,7 +198,7 @@ fn test_pause_blocks_send_tip() {
         &1_000_000_i128,
         &String::from_str(&ctx.env, "msg"),
         &false,
-        &false,
+        &false, &None, &None,
     );
     assert_eq!(result, Err(Ok(ContractError::ContractPaused)));
 }
@@ -213,7 +213,7 @@ fn test_pause_blocks_withdraw_tips() {
         &10_000_000_i128,
         &String::from_str(&ctx.env, "tip"),
         &false,
-        &false,
+        &false, &None, &None,
     );
     ctx.client.pause(&ctx.admin, &PAUSE_WITHDRAWALS);
     let result = ctx.client.try_withdraw_tips(&ctx.creator, &1_000_000_i128);
@@ -363,7 +363,7 @@ fn test_pause_blocks_request_refund() {
         &10_000_000_i128,
         &String::from_str(&ctx.env, "tip"),
         &false,
-        &false,
+        &false, &None, &None,
     );
     ctx.client.pause(&ctx.admin, &PAUSE_REFUNDS);
     // tip_id 0 (first tip in this test)
@@ -381,7 +381,7 @@ fn test_pause_blocks_approve_refund() {
         &10_000_000_i128,
         &String::from_str(&ctx.env, "tip"),
         &false,
-        &false,
+        &false, &None, &None,
     );
     // Request refund before pausing
     ctx.client.request_refund(&ctx.tipper, &0_u32);
@@ -400,7 +400,7 @@ fn test_pause_blocks_reject_refund() {
         &10_000_000_i128,
         &String::from_str(&ctx.env, "tip"),
         &false,
-        &false,
+        &false, &None, &None,
     );
     // Request refund before pausing
     ctx.client.request_refund(&ctx.tipper, &0_u32);

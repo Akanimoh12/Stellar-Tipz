@@ -11,7 +11,7 @@ pub fn emit_admin_audit_log(env: &Env, entry: &crate::types::AdminAuditEntry) {
             1u32,
             entry.id,
             entry.actor.clone(),
-            entry.action_kind,
+            entry.action_kind.clone(),
             entry.before_value.clone(),
             entry.after_value.clone(),
             entry.ledger_sequence,

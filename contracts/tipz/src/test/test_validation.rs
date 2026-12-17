@@ -285,9 +285,9 @@ fn display_name_valid_min_length() {
 #[test]
 fn display_name_valid_max_length() {
     let env = Env::default();
-    // 64 characters
-    let name = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ012345678901";
-    assert_eq!(name.len(), 64);
+    // 50 bytes
+    let name = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWX";
+    assert_eq!(name.len(), 50);
     assert_eq!(validate_display_name(&s(&env, name)), Ok(()));
 }
 
@@ -309,9 +309,9 @@ fn display_name_reject_empty() {
 #[test]
 fn display_name_reject_too_long() {
     let env = Env::default();
-    // 65 characters
-    let name = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789012";
-    assert_eq!(name.len(), 65);
+    // 51 bytes
+    let name = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXY";
+    assert_eq!(name.len(), 51);
     assert_eq!(
         validate_display_name(&s(&env, name)),
         Err(ContractError::InvalidDisplayName)
@@ -346,15 +346,37 @@ fn display_name_reject_whitespace_only_newline() {
 }
 
 #[test]
-fn display_name_valid_with_leading_space() {
+fn display_name_reject_leading_space() {
     let env = Env::default();
-    assert_eq!(validate_display_name(&s(&env, " Alice")), Ok(()));
+    assert_eq!(
+        validate_display_name(&s(&env, " Alice")),
+        Err(ContractError::InvalidDisplayName)
+    );
 }
 
 #[test]
-fn display_name_valid_with_trailing_space() {
+fn display_name_reject_trailing_space() {
     let env = Env::default();
-    assert_eq!(validate_display_name(&s(&env, "Alice ")), Ok(()));
+    assert_eq!(
+        validate_display_name(&s(&env, "Alice ")),
+        Err(ContractError::InvalidDisplayName)
+    );
+}
+
+#[test]
+fn display_name_reject_leading_and_trailing_whitespace() {
+    let env = Env::default();
+    assert_eq!(
+        validate_display_name(&s(&env, "\tAlice\n")),
+        Err(ContractError::InvalidDisplayName)
+    );
+}
+
+#[test]
+fn display_name_valid_internal_spaces_and_exact_byte_limit() {
+    let env = Env::default();
+    assert_eq!(validate_display_name(&s(&env, "Alice Smith")), Ok(()));
+    assert_eq!(validate_display_name(&s(&env, &"a".repeat(50))), Ok(()));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

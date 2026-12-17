@@ -125,7 +125,7 @@ pub fn mark_creator_active(env: &Env, creator: &Address) {
     storage::set_creator_last_active(env, creator, now);
 
     // Update the profile's last_active_at timestamp so credit decay can track it
-    if let Ok(mut profile) = storage::get_profile_opt(env, creator) {
+    if let Some(mut profile) = storage::get_profile_opt(env, creator) {
         profile.last_active_at = now;
         storage::set_profile(env, &profile);
     }
