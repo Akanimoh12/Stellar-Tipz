@@ -9,6 +9,14 @@
 # ── Default owner for everything ────────────────────────────────────────────
 * @Akanimoh12
 
+# Keep ownership discoverable by area; the repository maintainer remains the
+# fallback owner for paths without a more specific maintainer.
+/backend/ @Akanimoh12
+/frontend-scaffold/ @Akanimoh12
+/contracts/ @Akanimoh12
+/docs/ @Akanimoh12
+/scripts/ @Akanimoh12
+
 # ── Lockfiles — any PR that changes a lockfile requires explicit review ──────
 # This enforces the supply-chain policy: no new dependency enters the project
 # without a maintainer explicitly approving the lockfile diff.

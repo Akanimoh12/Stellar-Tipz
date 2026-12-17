@@ -21,6 +21,20 @@ export function createRateLimiter(config: Partial<RateLimitConfig> = {}) {
   const finalConfig = { ...DEFAULT_CONFIG, ...config };
 
   return async (req: Request, res: Response, next: NextFunction) => {
+    const now = Date.now();
+    const setRateLimitHeaders = (count: number) => {
+      res.set('RateLimit-Limit', String(finalConfig.maxRequests));
+      res.set('RateLimit-Remaining', String(Math.max(0, finalConfig.maxRequests - count - 1)));
+      res.set('RateLimit-Reset', String(Math.ceil((now + finalConfig.windowMs) / 1000)));
+      res.set('X-RateLimit-Limit', String(finalConfig.maxRequests));
+      res.set('X-RateLimit-Remaining', String(Math.max(0, finalConfig.maxRequests - count - 1)));
+      res.set('X-RateLimit-Reset', String(Math.ceil((now + finalConfig.windowMs) / 1000)));
+    };
+
+    // Set headers before skips and before Redis access so every response has
+    // client back-off information, including health checks and Redis errors.
+    setRateLimitHeaders();
+
     // In test env, bypass rate limiting to keep tests deterministic and avoid
     // cross-test pollution via shared Redis state.
     if (process.env.NODE_ENV === 'test') {
@@ -39,20 +53,10 @@ export function createRateLimiter(config: Partial<RateLimitConfig> = {}) {
       const identity = (req as Record<string, any>).auth?.userId ?? (req as Record<string, any>).user?.id;
       const subject = identity ? `user:${identity}` : `ip:${ip}`;
       const key = `${finalConfig.keyPrefix}${subject}`;
-      const now = Date.now();
       const windowStart = now - finalConfig.windowMs;
 
       const count = await redis.zcount(key, windowStart, now);
-      const reset = String(Math.ceil((windowStart + finalConfig.windowMs) / 1000));
-      const remaining = String(Math.max(0, finalConfig.maxRequests - count - 1));
-
-      // Standard and legacy RateLimit headers
-      res.set('RateLimit-Limit', String(finalConfig.maxRequests));
-      res.set('RateLimit-Remaining', remaining);
-      res.set('RateLimit-Reset', reset);
-      res.set('X-RateLimit-Limit', String(finalConfig.maxRequests));
-      res.set('X-RateLimit-Remaining', remaining);
-      res.set('X-RateLimit-Reset', reset);
+      setRateLimitHeaders(count);
 
       if (count >= finalConfig.maxRequests) {
         logger.warn({ subject, count, limit: finalConfig.maxRequests }, 'Rate limit exceeded');
