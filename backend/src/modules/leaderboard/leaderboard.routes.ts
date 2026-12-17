@@ -52,6 +52,13 @@ mergeOpenApiPaths({
           required: false,
           schema: { type: 'integer', minimum: 0, default: 0 },
         },
+        {
+          name: 'category',
+          in: 'query',
+          required: false,
+          schema: { type: 'string', minLength: 1, maxLength: 50 },
+          description: 'Only include creators in this profile category',
+        },
       ],
       responses: {
         '200': {
@@ -63,6 +70,7 @@ mergeOpenApiPaths({
                 properties: {
                   data: { type: 'array', items: leaderboardEntrySchema },
                   window: { type: 'string', enum: ['24h', '7d', 'all'] },
+                  category: { type: 'string', description: 'Present when filtered by category' },
                   pagination: {
                     type: 'object',
                     properties: {
