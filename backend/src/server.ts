@@ -6,6 +6,7 @@ import { prisma } from './db/prisma.js';
 import { redis } from './db/redis.js';
 import { registerClosable, closeAll } from './common/utils/lifecycle.js';
 import { initRealtime, closeRealtime } from './realtime/index.js';
+import { startDatabasePoolMonitor } from './common/monitoring/databasePool.js';
 
 /** Process entry point: starts the HTTP server and the WebSocket realtime gateway. */
 async function bootstrap(): Promise<void> {
@@ -16,6 +17,13 @@ async function bootstrap(): Promise<void> {
   registerClosable({
     name: 'Prisma',
     close: () => prisma.$disconnect(),
+  });
+  const stopDatabasePoolMonitor = startDatabasePoolMonitor();
+  registerClosable({
+    name: 'Database pool monitor',
+    close: async () => {
+      stopDatabasePoolMonitor();
+    },
   });
   registerClosable({
     name: 'Redis',

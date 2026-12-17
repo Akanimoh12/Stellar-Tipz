@@ -2,6 +2,7 @@ import cors from "cors";
 import express, { type Express } from "express";
 import helmet from "helmet";
 import pinoHttp from "pino-http";
+import { randomUUID } from "node:crypto";
 import swaggerUi from "swagger-ui-express";
 import { env } from "./config/env.js";
 import {
@@ -41,6 +42,12 @@ export function createApp(): Express {
   app.use(cors({ origin: env.CORS_ORIGIN.split(","), credentials: true }));
   app.use(express.json({ limit: "1mb" }));
   app.use(pinoHttp({ logger }));
+  app.use((req, res, next) => {
+    const requestId = req.header('x-request-id') || randomUUID();
+    req.id = requestId;
+    res.setHeader('x-request-id', requestId);
+    next();
+  });
 
   const docsPath = `${env.API_BASE_PATH}/docs`;
   app.get(`${docsPath}/openapi.json`, (_req, res) => {

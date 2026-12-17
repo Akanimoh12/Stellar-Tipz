@@ -4,10 +4,7 @@ import Toast from '../ui/Toast';
 import CreditBadge from './CreditBadge';
 import WalletErrorRecovery from './WalletErrorRecovery';
 import { useWallet, useProfile } from '../../hooks';
-import { SUPPORTED_WALLETS } from '../../hooks/useWallet';
 import { truncateAddress } from '../../services';
-import Modal from '../ui/Modal';
-import { HelpCircle, Download, CheckCircle2, Wallet } from 'lucide-react';
 import { useI18n } from '@/i18n';
 
 interface WalletConnectProps {
@@ -18,7 +15,6 @@ const WalletConnect: React.FC<WalletConnectProps> = ({ className }) => {
   const { t } = useI18n();
   const { publicKey, connected, connecting, error, walletError, connect, disconnect, setError } = useWallet();
   const { profile } = useProfile();
-  const [showModal, setShowModal] = React.useState(false);
   const [isDisconnectDialogOpen, setIsDisconnectDialogOpen] = React.useState(false);
 
   const handleDisconnect = () => {
@@ -46,7 +42,8 @@ const WalletConnect: React.FC<WalletConnectProps> = ({ className }) => {
     <>
       <Button
         size="sm"
-        onClick={() => setShowModal(true)}
+        onClick={connect}
+        aria-busy={connecting}
         loading={connecting}
         className={className}
       >
