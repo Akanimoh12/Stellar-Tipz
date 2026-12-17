@@ -21,6 +21,7 @@ export interface LeaderboardPagination {
 export interface LeaderboardResponse {
   data: LeaderboardEntry[];
   window: TimeWindow;
+  category?: string;
   pagination: LeaderboardPagination;
 }
 

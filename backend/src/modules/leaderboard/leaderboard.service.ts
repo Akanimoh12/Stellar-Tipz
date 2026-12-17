@@ -15,6 +15,8 @@ import type {
   LeaderboardSnapshotResult,
 } from './leaderboard.types.js';
 
+const CACHE_TTL_SECONDS = 60;
+
 const WINDOW_MS: Record<Exclude<TimeWindow, 'all'>, number> = {
   '24h': 24 * 60 * 60 * 1000,
   '7d': 7 * 24 * 60 * 60 * 1000,
@@ -142,6 +144,28 @@ export async function getLeaderboard(
   offset: number,
   cursor?: string,
 ): Promise<LeaderboardResponse> {
+  const cacheKey = category
+    ? `leaderboard:category:${encodeURIComponent(category)}:${window}:${limit}:${offset}`
+    : null;
+
+  if (cacheKey) {
+    try {
+      const cached = await redis.get(cacheKey);
+      if (cached) return JSON.parse(cached) as LeaderboardResponse;
+    } catch {
+      // Cache is best-effort; fall through to the database.
+    }
+  }
+
+  const addresses = category
+    ? (
+        await prisma.user.findMany({
+          where: { category, deletedAt: null },
+          select: { stellarAddress: true },
+        })
+      ).map((user) => user.stellarAddress)
+    : undefined;
+
   const since = getSince(window);
   const scope = createCursorScope('leaderboard', { window });
   const after = cursor ? decodeKeysetCursor(cursor, scope, leaderboardKeysetSchema) : undefined;
@@ -156,9 +180,10 @@ export async function getLeaderboard(
   const data = await hydrateEntries(pageRows, startOffset + 1);
   const last = pageRows[pageRows.length - 1];
 
-  return {
+  const result: LeaderboardResponse = {
     data,
     window,
+    ...(category ? { category } : {}),
     pagination: {
       limit,
       offset: startOffset,
@@ -178,6 +203,14 @@ export async function getLeaderboard(
           : null,
     },
   };
+
+  if (cacheKey) {
+    void redis.set(cacheKey, JSON.stringify(result), 'EX', CACHE_TTL_SECONDS).catch(() => {
+      // Cache writes are best-effort.
+    });
+  }
+
+  return result;
 }
 
 /** Returns a single user's rank for the requested leaderboard window, using the leaderboard's total order. */
