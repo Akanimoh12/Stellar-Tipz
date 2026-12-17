@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import { ZodError } from 'zod';
-import { AppError } from '../errors/AppError.js';
+import { AppError, TooManyRequestsError } from '../errors/AppError.js';
 import { logger } from '../utils/logger.js';
 
 /** Stringifies the correlation id set by the requestId middleware, if present. */
@@ -75,6 +75,13 @@ export function errorHandler(
       },
     });
     return;
+  }
+  if (err instanceof TooManyRequestsError) {
+    const retryAfter = (err.details as { retryAfterSeconds?: number } | undefined)
+      ?.retryAfterSeconds;
+    if (typeof retryAfter === 'number' && Number.isFinite(retryAfter)) {
+      res.set('Retry-After', String(Math.max(1, Math.ceil(retryAfter))));
+    }
   }
   if (err instanceof AppError) {
     res.status(err.statusCode).json({

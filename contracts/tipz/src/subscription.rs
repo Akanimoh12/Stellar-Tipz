@@ -135,6 +135,10 @@ pub fn cancel_subscription(
     // Remove from active subscriptions list
     storage::remove_active_subscription(env, &subscriber, &creator);
 
+    // Drop the pair from both indices so they only hold active subscriptions (#1869).
+    remove_creator_from_subscriber(env, &subscriber, &creator);
+    remove_subscriber_from_creator(env, &creator, &subscriber);
+
     events::emit_subscription_cancelled(env, &subscriber, &creator);
 
     Ok(())
@@ -258,6 +262,8 @@ fn execute_due_subscription_internal(
     Ok(())
 }
 
+/// Active subscriptions for `subscriber` (#1869). The subscriber index only
+/// holds active pairs, so the scan is bounded by the subscription limit.
 pub fn get_subscriptions(env: &Env, subscriber: Address) -> Vec<Subscription> {
     let count = env
         .storage()
@@ -274,10 +280,12 @@ pub fn get_subscriptions(env: &Env, subscriber: Address) -> Vec<Subscription> {
             if let Some(sub) = env
                 .storage()
                 .persistent()
-                .get(&ExtendedDataKey::Subscription(subscriber.clone(), creator.clone()))
+                .get::<ExtendedDataKey, Subscription>(&ExtendedDataKey::Subscription(subscriber.clone(), creator.clone()))
             {
-                storage::bump_subscription_ttl(env, &subscriber, &creator);
-                result.push_back(sub);
+                if sub.active {
+                    storage::bump_subscription_ttl(env, &subscriber, &creator);
+                    result.push_back(sub);
+                }
             }
         }
     }
@@ -300,7 +308,7 @@ pub fn get_subscribers(env: &Env, creator: Address) -> Vec<Subscription> {
             if let Some(sub) = env
                 .storage()
                 .persistent()
-                .get(&ExtendedDataKey::Subscription(subscriber.clone(), creator.clone()))
+                .get::<ExtendedDataKey, Subscription>(&ExtendedDataKey::Subscription(subscriber.clone(), creator.clone()))
             {
                 storage::bump_subscription_ttl(env, &subscriber, &creator);
                 result.push_back(sub);
@@ -345,4 +353,60 @@ fn add_creator_to_subscriber(env: &Env, subscriber: &Address, creator: &Address)
         &ExtendedDataKey::SubscriberSubCount(subscriber.clone()),
         &(count + 1),
     );
+}
+
+/// Swap-removes `creator` from the subscriber's index so it stays bounded (#1869).
+fn remove_creator_from_subscriber(env: &Env, subscriber: &Address, creator: &Address) {
+    let count_key = ExtendedDataKey::SubscriberSubCount(subscriber.clone());
+    let count: u32 = env.storage().persistent().get(&count_key).unwrap_or(0);
+    let found = (0..count).find(|&i| {
+        env.storage()
+            .persistent()
+            .get::<_, Address>(&ExtendedDataKey::SubscriberSub(subscriber.clone(), i))
+            .is_some_and(|addr| addr == *creator)
+    });
+    if let Some(index) = found {
+        swap_remove_index(env, &count_key, count, index, |i| {
+            ExtendedDataKey::SubscriberSub(subscriber.clone(), i)
+        });
+    }
+}
+
+/// Swap-removes `subscriber` from the creator's index so it stays bounded (#1869).
+fn remove_subscriber_from_creator(env: &Env, creator: &Address, subscriber: &Address) {
+    let count_key = ExtendedDataKey::CreatorSubCount(creator.clone());
+    let count: u32 = env.storage().persistent().get(&count_key).unwrap_or(0);
+    let found = (0..count).find(|&i| {
+        env.storage()
+            .persistent()
+            .get::<_, Address>(&ExtendedDataKey::CreatorSub(creator.clone(), i))
+            .is_some_and(|addr| addr == *subscriber)
+    });
+    if let Some(index) = found {
+        swap_remove_index(env, &count_key, count, index, |i| {
+            ExtendedDataKey::CreatorSub(creator.clone(), i)
+        });
+    }
+}
+
+/// Moves the last entry into `index`, removes the last slot and decrements the count.
+fn swap_remove_index<F: Fn(u32) -> ExtendedDataKey>(
+    env: &Env,
+    count_key: &ExtendedDataKey,
+    count: u32,
+    index: u32,
+    key_at: F,
+) {
+    let last = count - 1;
+    if index != last {
+        if let Some(last_addr) = env.storage().persistent().get::<_, Address>(&key_at(last)) {
+            env.storage().persistent().set(&key_at(index), &last_addr);
+        }
+    }
+    env.storage().persistent().remove(&key_at(last));
+    if last == 0 {
+        env.storage().persistent().remove(count_key);
+    } else {
+        env.storage().persistent().set(count_key, &last);
+    }
 }

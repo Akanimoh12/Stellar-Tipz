@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compareFinancialDay, contractFee } from './financialReconciliation.js';
+import { compareFinancialDay, contractFee, totalMismatchStroops } from './financialReconciliation.js';
 
 const day = '2026-10-15';
 describe('financial reconciliation', () => {
@@ -30,5 +30,19 @@ describe('financial reconciliation', () => {
   });
   it('never declares an incomplete ledger snapshot reconciled', () => {
     expect(compareFinancialDay(day, [], [], [], [], false).status).toBe('unverifiable');
+  });
+  it('sums absolute stroop mismatches for the alert gauge (#1900)', () => {
+    const report = compareFinancialDay(day, [
+      { topic: 'tip_sent', txHash: 'a', data: [1, 1, 'f', 't', '500'] },
+      { topic: 'tip_sent', txHash: 'b', data: [1, 1, 'f', 't', '70'] },
+    ], [{ txHash: 'a', amountStroops: 400n, status: 'CONFIRMED' }], [], [], true);
+    // 'a' differs by 100, 'b' is missing off-chain (70).
+    expect(totalMismatchStroops(report.discrepancies)).toBe(170n);
+  });
+  it('ignores non-numeric discrepancies', () => {
+    expect(totalMismatchStroops([
+      { category: 'tip', txHash: 'x', reason: 'unparseable event', expected: 'valid amount', observed: 'invalid' },
+      { category: 'tip', txHash: 'y', reason: 'missing', expected: 'present', observed: 'missing' },
+    ])).toBe(0n);
   });
 });

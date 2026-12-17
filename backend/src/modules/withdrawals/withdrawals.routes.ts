@@ -4,6 +4,7 @@ import { env } from '../../config/env.js';
 import { mergeOpenApiPaths } from '../../../docs/openapi.js';
 import * as withdrawalsController from './withdrawals.controller.js';
 import * as payoutsController from './payouts.controller.js';
+import { createPayoutExportController } from './payouts.export.js';
 import { deprecatedOffsetPagination } from '../../common/middleware/deprecatedOffsetPagination.js';
 
 export const withdrawalsRouter = Router();
@@ -18,6 +19,11 @@ withdrawalsRouter.post('/prepare', requireAuth, withdrawalsController.prepareWit
 withdrawalsRouter.post('/submit', requireAuth, withdrawalsController.submitWithdrawal);
 
 export const balancesRouter = Router();
+
+/** Creator payout records (issue #1901). Mounted at /payouts. */
+export const payoutsRouter = Router();
+payoutsRouter.get('/export.csv', requireAuth, createPayoutExportController());
+
 balancesRouter.get('/me', requireAuth, withdrawalsController.getMyBalance);
 
 // Scheduled (auto) payouts — opt-in creator configuration.
@@ -290,6 +296,24 @@ mergeOpenApiPaths({
       responses: {
         '200': { description: 'Configuration updated' },
         '400': { description: 'Invalid input' },
+        '401': { description: 'Unauthorized' },
+      },
+    },
+  },
+  [`${env.API_BASE_PATH}/payouts/export.csv`]: {
+    get: {
+      tags: ['Withdrawals'],
+      summary: 'Export my payouts as CSV',
+      description:
+        'Streams the authenticated creator’s withdrawals with `requestedAt` in [`from`, `to`) as CSV (UTF-8 with BOM, CRLF). Columns: id, requested_at, confirmed_at, status, gross_xlm, fee_xlm, net_xlm, tx_hash. Dates are ISO 8601 UTC; amounts are XLM with 7 decimals.',
+      security: [{ bearerAuth: [] }],
+      parameters: [
+        { name: 'from', in: 'query', required: false, schema: { type: 'string', format: 'date-time' } },
+        { name: 'to', in: 'query', required: false, schema: { type: 'string', format: 'date-time' } },
+      ],
+      responses: {
+        '200': { description: 'CSV file', content: { 'text/csv': { schema: { type: 'string' } } } },
+        '400': { description: 'Invalid date range' },
         '401': { description: 'Unauthorized' },
       },
     },

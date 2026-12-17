@@ -174,6 +174,32 @@ async function runTrending(limit: number, offset: number): Promise<SearchCreator
     prisma.user.count({ where: { deletedAt: null } }),
   ]);
 
+  // Exact/substring matches win. If a typo returned nothing, fall back to
+  // trigram similarity so `akanmoh` still finds `akanimoh`.
+  if (rows.length === 0 && total === 0) {
+    if (isFuzzyCandidate(query)) {
+      const fuzzy = await findSimilarCreators(query, limit, offset);
+      if (fuzzy.total === 0) {
+        void recordZeroResult(query).catch(() => {
+          // Analytics must never break a search request.
+        });
+      }
+      return {
+        data: fuzzy.data.map((row) => serializeCreator(row, query, highlight)),
+        pagination: {
+          limit,
+          offset,
+          total: fuzzy.total,
+          hasMore: offset + fuzzy.data.length < fuzzy.total,
+        },
+      };
+    }
+
+    void recordZeroResult(query).catch(() => {
+      // Analytics must never break a search request.
+    });
+  }
+
   return {
     data: rows as unknown as SearchCreator[],
     pagination: {

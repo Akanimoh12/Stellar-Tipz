@@ -128,6 +128,10 @@ pub(crate) fn update_entries(entries: &mut Vec<LeaderboardEntry>, profile: &Prof
 
 // ── public API ────────────────────────────────────────────────────────────────
 
+/// This path cannot fail or panic (#1873): the leaderboard helpers use no
+/// `unwrap`/`expect` and return `()`, so a leaderboard update can never abort
+/// the tip that triggered it.
+///
 /// Refresh all three leaderboards (all-time, monthly, weekly) after `profile`
 /// has received a tip of `amount`.
 ///

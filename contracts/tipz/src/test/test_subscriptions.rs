@@ -145,8 +145,7 @@ fn test_cancel_extends_subscription_ttl_past_ledger_window() {
         );
     });
     let subscription = client.get_subscriptions(&subscriber);
-    assert_eq!(subscription.len(), 1);
-    assert!(!subscription.get(0).unwrap().active);
+    assert_eq!(subscription.len(), 0);
 }
 
 #[test]
@@ -157,8 +156,7 @@ fn test_cancel_subscription() {
     client.cancel_subscription(&subscriber, &creator);
 
     let subs = client.get_subscriptions(&subscriber);
-    assert_eq!(subs.len(), 1);
-    assert!(!subs.get(0).unwrap().active);
+    assert_eq!(subs.len(), 0);
 }
 
 #[test]

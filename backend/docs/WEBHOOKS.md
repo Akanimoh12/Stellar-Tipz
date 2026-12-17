@@ -66,6 +66,26 @@ Use constant-time comparison (`timingSafeEqual`) to avoid timing side-channels.
 }
 ```
 
+## Testing a Webhook
+
+`POST /api/v1/webhooks/:id/test` (Bearer auth, owner only) sends a `ping` event right away and returns the result:
+
+```json
+{ "data": { "deliveryId": "clx…", "delivered": true, "responseStatus": 200, "latencyMs": 84 } }
+```
+
+The ping is signed exactly like real events, with the same `X-Stellar-Tipz-*` headers and secret, so verifying it also verifies your production setup. Envelope: `{ "event": "ping", "timestamp": "…", "data": { "subscriptionId": "…", "message": "Test ping from Stellar Tipz" } }`. If the endpoint can't be reached, `responseStatus` is `null` and `error` explains why (10 s timeout). The ping is recorded as a delivery, and the endpoint is limited to 10 requests per minute per user.
+
+## Replaying a Delivery
+
+`POST /api/v1/webhooks/deliveries/:id/replay` (Bearer auth, owner only) queues a **new** delivery of the original event payload and returns `202`:
+
+```json
+{ "data": { "deliveryId": "<new id>", "replayOf": "<original id>", "status": "PENDING" } }
+```
+
+The new delivery has its own `X-Stellar-Tipz-Delivery-Id`, so receivers that deduplicate on that header will process it. It uses the normal retry policy below. Deliveries created before payload storage was added return `400`. Limited to 10 replays per minute per user (`429` beyond that).
+
 ## Retry and Endpoint Health Policy
 
 The first delivery attempt is immediate. A delivery has at most five total

@@ -1,5 +1,7 @@
 import { Router } from 'express';
 import * as searchController from './search.controller.js';
+import * as searchAnalyticsController from './search.analytics.controller.js';
+import { authMiddleware, requireRole } from '../auth/auth.middleware.js';
 import { env } from '../../config/env.js';
 import { mergeOpenApiPaths } from '../../../docs/openapi.js';
 import { searchRateLimiter } from '../../common/middleware/rateLimiter.js';
@@ -9,6 +11,12 @@ searchRouter.use(searchRateLimiter);
 
 searchRouter.get('/creators/trending', searchController.getTrendingCreators);
 searchRouter.get('/creators', searchController.searchCreators);
+searchRouter.get(
+  '/admin/zero-results',
+  authMiddleware,
+  requireRole('admin'),
+  searchAnalyticsController.getZeroResultQueries,
+);
 
 const base = `${env.API_BASE_PATH}/search`;
 
@@ -21,6 +29,19 @@ const searchCreatorSchema = {
     stellarAddress: { type: 'string', example: 'GA...1' },
     imageUrl: { type: 'string', nullable: true },
     bio: { type: 'string', nullable: true },
+    highlights: {
+      type: 'array',
+      description: 'Match ranges, present only when ?highlight=true',
+      items: {
+        type: 'object',
+        properties: {
+          field: { type: 'string', enum: ['username', 'displayName'] },
+          start: { type: 'integer' },
+          end: { type: 'integer' },
+        },
+        required: ['field', 'start', 'end'],
+      },
+    },
   },
   required: ['id', 'stellarAddress'],
 };
