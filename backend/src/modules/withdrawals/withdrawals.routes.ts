@@ -23,6 +23,26 @@ balancesRouter.get('/me', requireAuth, withdrawalsController.getMyBalance);
 // Scheduled (auto) payouts — opt-in creator configuration.
 withdrawalsRouter.get('/payout-schedule', requireAuth, payoutsController.getMyPayoutSchedule);
 withdrawalsRouter.put('/payout-schedule', requireAuth, payoutsController.updateMyPayoutSchedule);
+withdrawalsRouter.get('/:id/timeline', requireAuth, withdrawalsController.getTimeline);
+
+mergeOpenApiPaths({
+  [`${env.API_BASE_PATH}/withdrawals/{id}/timeline`]: {
+    get: {
+      tags: ['Withdrawals'],
+      summary: 'Withdrawal status timeline',
+      description:
+        'Every transition (requested, submitted, confirmed or failed) in order with timestamps. The tx hash is included once submitted. Owner only.',
+      security: [{ bearerAuth: [] }],
+      parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+      responses: {
+        '200': { description: 'Timeline' },
+        '401': { description: 'Unauthorized' },
+        '403': { description: 'Not the owner' },
+        '404': { description: 'Withdrawal not found' },
+      },
+    },
+  },
+});
 
 const wdBase = `${env.API_BASE_PATH}/withdrawals`;
 const balBase = `${env.API_BASE_PATH}/balances`;

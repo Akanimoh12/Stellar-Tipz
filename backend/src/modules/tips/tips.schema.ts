@@ -100,3 +100,26 @@ export const receiptParamSchema = z.object({
 }).strict();
 
 export type ReceiptParam = z.infer<typeof receiptParamSchema>;
+
+/** Path params for `GET /tips/by-tx/:hash`. Stellar tx hashes are 64 hex chars. */
+export const txHashParamSchema = z.object({
+  hash: z
+    .string()
+    .regex(/^[0-9a-fA-F]{64}$/, 'Transaction hash must be 64 hex characters')
+    .transform((h) => h.toLowerCase()),
+}).strict();
+
+export const topSupportersPeriods = ['WEEKLY', 'MONTHLY', 'ALL_TIME'] as const;
+export type TopSupportersPeriod = (typeof topSupportersPeriods)[number];
+
+/** Query for `GET /creators/:id/top-supporters`. */
+export const topSupportersQuerySchema = z.object({
+  period: z
+    .string()
+    .optional()
+    .transform((p) => (p ?? 'ALL_TIME').toUpperCase())
+    .pipe(z.enum(topSupportersPeriods)),
+  limit: z.coerce.number().int().min(1).max(100).default(10),
+});
+
+export const creatorIdParamSchema = z.object({ id: z.string().min(1) });

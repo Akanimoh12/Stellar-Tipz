@@ -572,3 +572,24 @@ model DeadLetterJob {
   @@index([queue])
   @@index([failedAt])
 }
+
+/// Step in a withdrawal's lifecycle, recorded for the status timeline (issue #1899).
+enum WithdrawalStep {
+  REQUESTED
+  SUBMITTED
+  CONFIRMED
+  FAILED
+}
+
+/// Append-only log of withdrawal status transitions. `withdrawalId` references
+/// "Withdrawal"."id"; rows are written by withdrawals.timeline.ts.
+model WithdrawalStatusEvent {
+  id           String         @id @default(cuid())
+  withdrawalId String
+  step         WithdrawalStep
+  txHash       String?
+  note         String?
+  createdAt    DateTime       @default(now())
+
+  @@index([withdrawalId, createdAt])
+}

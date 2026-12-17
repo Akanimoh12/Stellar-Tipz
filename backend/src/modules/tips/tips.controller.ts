@@ -8,6 +8,9 @@ import {
   recordTipSchema,
   confirmTipParamSchema,
   receiptParamSchema,
+  txHashParamSchema,
+  topSupportersQuerySchema,
+  creatorIdParamSchema,
 } from './tips.schema.js';
 import * as tipsService from './tips.service.js';
 import { emitTipCreated, emitBalanceUpdated, emitLeaderboardUpdated } from '../../realtime/index.js';
@@ -171,6 +174,29 @@ export async function confirm(req: Request, res: Response, next: NextFunction): 
     }
 
     res.status(200).json({ data: tip });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** GET /tips/by-tx/:hash - public tip lookup for the receipt page (#1893). */
+export async function getByTxHash(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const { hash } = txHashParamSchema.parse(req.params);
+    res.status(200).json({ data: await tipsService.getTipDetailByTxHash(hash) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** GET /creators/:id/top-supporters - ranked supporters, anonymous masked (#1894). */
+export async function getTopSupporters(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const { id } = creatorIdParamSchema.parse(req.params);
+    const { period, limit } = topSupportersQuerySchema.parse(req.query);
+    const result = await tipsService.getTopSupporters(id, period, limit);
+    res.set('Cache-Control', `public, max-age=${tipsService.TOP_SUPPORTERS_TTL_SECONDS}`);
+    res.status(200).json({ data: result });
   } catch (err) {
     next(err);
   }

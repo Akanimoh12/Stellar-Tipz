@@ -4,17 +4,26 @@ import { Contract, TransactionBuilder, SorobanRpc, nativeToScVal, Networks } fro
 import { Prisma } from '@prisma/client';
 import { config } from '../../config/index.js';
 import { prisma } from '../../db/prisma.js';
-import { BadRequestError, NotFoundError } from '../../common/errors/AppError.js';
+import { AppError, BadRequestError, NotFoundError } from '../../common/errors/AppError.js';
+import { cacheGetJSON, cacheSetJSON } from '../../common/utils/cache.js';
 import { logger } from '../../common/utils/logger.js';
 import { rpcCall } from '../../common/stellar/rpcClient.js';
 import { classifyFailure, observeTip } from '../../common/observability/businessMetrics.js';
 import { TipStatus } from '../../types/enums.js';
 import type { RecordTipInput } from './tips.schema.js';
-import { serializeTip } from './tips.serializer.js';
-import type { TipResponseDto, TipAggregateByCreatorDto } from './tips.dto.js';
+import { serializeTip, serializeTipReceipt } from './tips.serializer.js';
+import type { TopSupportersPeriod } from './tips.schema.js';
+import type {
+  TipResponseDto,
+  TipAggregateByCreatorDto,
+  TipByTxDto,
+  TopSupporterDto,
+  TopSupportersDto,
+} from './tips.dto.js';
 import { invalidateCreatorAnalytics } from '../analytics/analytics.cache.js';
 
 export type { TipResponseDto, TipAggregateByCreatorDto };
+export { serializeTipReceipt };
 
 export interface GetTipsParams {
   cursor?: string;
@@ -393,4 +402,109 @@ export async function aggregateTipsByCreator(): Promise<TipAggregateByCreatorDto
     totalAmountStroops: row._sum.amountStroops?.toString() ?? '0',
     tipCount: row._count._all,
   }));
+}
+
+/** Raw tip row by transaction hash; 404 with `indexed: false` when not indexed yet. */
+export async function getTipByTxHash(txHash: string) {
+  const tip = await prisma.tip.findUnique({ where: { txHash } });
+  if (!tip) {
+    throw new AppError(
+      404,
+      'Tip not found. The transaction may be unknown or not yet indexed.',
+      'NOT_FOUND',
+      { txHash, indexed: false },
+    );
+  }
+  return tip;
+}
+
+/**
+ * Public tip lookup by tx hash for the receipt page (issue #1893).
+ * The sender address is blanked for anonymous tips.
+ */
+export async function getTipDetailByTxHash(txHash: string): Promise<TipByTxDto> {
+  const tip = await getTipByTxHash(txHash);
+  const serialized = serializeTip(tip);
+  return {
+    indexed: true,
+    status: tip.status,
+    tip: {
+      ...serialized,
+      fromAddress: tip.isAnonymous ? '' : serialized.fromAddress,
+      isAnonymous: tip.isAnonymous,
+      tokenCode: tip.tokenCode,
+    },
+  };
+}
+
+// Top supporters (issue #1894)
+
+export const TOP_SUPPORTERS_TTL_SECONDS = 5 * 60;
+
+function periodStart(period: TopSupportersPeriod, now = new Date()): Date | null {
+  const days = period === 'WEEKLY' ? 7 : period === 'MONTHLY' ? 30 : null;
+  return days === null ? null : new Date(now.getTime() - days * 86_400_000);
+}
+
+/**
+ * A creator's supporters ranked by confirmed tip volume. Anonymous tips are
+ * grouped separately and masked. Cached in Redis for 5 minutes.
+ *
+ * TipperRollup is a global ranking (not per creator), so this aggregates the
+ * creator's tips directly, using the (toAddress, createdAt) index.
+ */
+export async function getTopSupporters(
+  creatorId: string,
+  period: TopSupportersPeriod,
+  limit: number,
+): Promise<TopSupportersDto> {
+  const key = `tips:top-supporters:${creatorId}:${period}:${limit}`;
+  const cached = await cacheGetJSON<TopSupportersDto>(key);
+  if (cached) return cached;
+
+  const creator = await prisma.user.findUnique({
+    where: { id: creatorId },
+    select: { stellarAddress: true },
+  });
+  if (!creator) throw new NotFoundError('Creator not found');
+
+  const since = periodStart(period);
+  const grouped = await prisma.tip.groupBy({
+    by: ['fromAddress', 'isAnonymous'],
+    where: {
+      toAddress: creator.stellarAddress,
+      status: 'CONFIRMED',
+      ...(since ? { createdAt: { gte: since } } : {}),
+    },
+    _sum: { amountStroops: true },
+    _count: { _all: true },
+    orderBy: { _sum: { amountStroops: 'desc' } },
+    take: limit,
+  });
+
+  const publicAddresses = grouped.filter((g) => !g.isAnonymous).map((g) => g.fromAddress);
+  const users = publicAddresses.length
+    ? await prisma.user.findMany({
+        where: { stellarAddress: { in: publicAddresses } },
+        select: { stellarAddress: true, username: true, displayName: true },
+      })
+    : [];
+  const byAddress = new Map(users.map((u) => [u.stellarAddress, u]));
+
+  const supporters: TopSupporterDto[] = grouped.map((g, i) => {
+    const user = g.isAnonymous ? undefined : byAddress.get(g.fromAddress);
+    return {
+      rank: i + 1,
+      anonymous: g.isAnonymous,
+      stellarAddress: g.isAnonymous ? null : g.fromAddress,
+      username: user?.username ?? null,
+      displayName: g.isAnonymous ? 'Anonymous' : (user?.displayName ?? null),
+      totalStroops: (g._sum.amountStroops ?? 0n).toString(),
+      tipCount: g._count._all,
+    };
+  });
+
+  const result: TopSupportersDto = { creatorId, period, supporters };
+  await cacheSetJSON(key, result, TOP_SUPPORTERS_TTL_SECONDS);
+  return result;
 }
