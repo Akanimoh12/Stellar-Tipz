@@ -1,4 +1,5 @@
 import { prisma } from '../../db/prisma.js';
+import { redis } from '../../db/redis.js';
 import { NotFoundError } from '../../common/errors/AppError.js';
 import type { SnapshotPeriod, TimeWindow } from './leaderboard.schema.js';
 import type {
@@ -6,6 +7,8 @@ import type {
   LeaderboardResponse,
   LeaderboardSnapshotResult,
 } from './leaderboard.types.js';
+
+const CACHE_TTL_SECONDS = 60;
 
 const WINDOW_MS: Record<Exclude<TimeWindow, 'all'>, number> = {
   '24h': 24 * 60 * 60 * 1000,
@@ -27,12 +30,18 @@ function getSnapshotSince(period: SnapshotPeriod, now = new Date()): Date | unde
   return new Date(now.getTime() - SNAPSHOT_WINDOW_MS[period]);
 }
 
-async function getRankedRows(since: Date | undefined, limit?: number, offset?: number) {
+async function getRankedRows(
+  since: Date | undefined,
+  limit?: number,
+  offset?: number,
+  addresses?: string[],
+) {
   return prisma.tip.groupBy({
     by: ['toAddress'],
     where: {
       status: 'CONFIRMED',
       ...(since ? { createdAt: { gte: since } } : {}),
+      ...(addresses ? { toAddress: { in: addresses } } : {}),
     },
     _sum: { amountStroops: true },
     orderBy: { _sum: { amountStroops: 'desc' } },
@@ -41,12 +50,16 @@ async function getRankedRows(since: Date | undefined, limit?: number, offset?: n
   });
 }
 
-async function countRankedRows(since: Date | undefined): Promise<number> {
+async function countRankedRows(
+  since: Date | undefined,
+  addresses?: string[],
+): Promise<number> {
   const rows = await prisma.tip.groupBy({
     by: ['toAddress'],
     where: {
       status: 'CONFIRMED',
       ...(since ? { createdAt: { gte: since } } : {}),
+      ...(addresses ? { toAddress: { in: addresses } } : {}),
     },
   });
 
@@ -81,17 +94,41 @@ export async function getLeaderboard(
   window: TimeWindow,
   limit: number,
   offset: number,
+  category?: string,
 ): Promise<LeaderboardResponse> {
+  const cacheKey = category
+    ? `leaderboard:category:${encodeURIComponent(category)}:${window}:${limit}:${offset}`
+    : null;
+
+  if (cacheKey) {
+    try {
+      const cached = await redis.get(cacheKey);
+      if (cached) return JSON.parse(cached) as LeaderboardResponse;
+    } catch {
+      // Cache is best-effort; fall through to the database.
+    }
+  }
+
+  const addresses = category
+    ? (
+        await prisma.user.findMany({
+          where: { category, deletedAt: null },
+          select: { stellarAddress: true },
+        })
+      ).map((user) => user.stellarAddress)
+    : undefined;
+
   const since = getSince(window);
   const [rows, total] = await Promise.all([
-    getRankedRows(since, limit, offset),
-    countRankedRows(since),
+    getRankedRows(since, limit, offset, addresses),
+    countRankedRows(since, addresses),
   ]);
   const data = await hydrateEntries(rows, offset);
 
-  return {
+  const result: LeaderboardResponse = {
     data,
     window,
+    ...(category ? { category } : {}),
     pagination: {
       limit,
       offset,
@@ -99,6 +136,14 @@ export async function getLeaderboard(
       hasMore: offset + data.length < total,
     },
   };
+
+  if (cacheKey) {
+    void redis.set(cacheKey, JSON.stringify(result), 'EX', CACHE_TTL_SECONDS).catch(() => {
+      // Cache writes are best-effort.
+    });
+  }
+
+  return result;
 }
 
 /** Returns a single user's rank for the requested leaderboard window. */
