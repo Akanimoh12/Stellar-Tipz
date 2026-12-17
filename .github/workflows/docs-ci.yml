@@ -1,0 +1,67 @@
+name: Documentation CI
+
+on:
+  push:
+    paths:
+      - '**.md'
+      - 'contracts/**'
+      - 'scripts/generate-contract-docs.ts'
+      - 'scripts/generate-contract-spec.sh'
+      - '.github/workflows/docs-ci.yml'
+  pull_request:
+    paths:
+      - '**.md'
+      - 'contracts/**'
+      - 'scripts/generate-contract-docs.ts'
+      - 'scripts/generate-contract-spec.sh'
+      - '.github/workflows/docs-ci.yml'
+  schedule:
+    - cron: '0 2 * * *'  # nightly at 02:00 UTC
+
+permissions:
+  contents: read
+
+jobs:
+  docs-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@3235b876344d2a9aa001b8d1453c930bba69e610 # v3
+        with:
+          node-version: '20'
+
+      - name: Install dependencies (if any)
+        run: |
+          npm ci || true
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable resolved 2026-11-20
+
+      - name: Run documentation code example verification
+        run: |
+          node ./scripts/verify-doc-code-examples.ts
+
+  contract-docs:
+    name: Verify Contract API Reference
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@3235b876344d2a9aa001b8d1453c930bba69e610 # v3
+        with:
+          node-version: '20'
+
+      - name: Regenerate contract API reference
+        run: npx --yes tsx scripts/generate-contract-docs.ts
+
+      - name: Verify contract API reference is up to date
+        run: |
+          if ! git diff --exit-code -- docs/contract-abi.md; then
+            echo "::error::Contract API reference (docs/contract-abi.md) is out of date. Run 'npm run docs:contract-generate' and commit the changes."
+            exit 1
+          fi

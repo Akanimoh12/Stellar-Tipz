@@ -3,10 +3,13 @@ import * as searchController from './search.controller.js';
 import * as searchAnalyticsController from './search.analytics.controller.js';
 import { authMiddleware, requireRole } from '../auth/auth.middleware.js';
 import { env } from '../../config/env.js';
-import { mergeOpenApiPaths } from '../../docs/openapi.js';
+import { mergeOpenApiPaths } from '../../../docs/openapi.js';
+import { searchRateLimiter } from '../../common/middleware/rateLimiter.js';
 
 export const searchRouter = Router();
+searchRouter.use(searchRateLimiter);
 
+searchRouter.get('/creators/trending', searchController.getTrendingCreators);
 searchRouter.get('/creators', searchController.searchCreators);
 searchRouter.get(
   '/admin/zero-results',
@@ -71,11 +74,11 @@ mergeOpenApiPaths({
           schema: { type: 'integer', minimum: 0, default: 0 },
         },
         {
-          name: 'highlight',
+          name: 'sort',
           in: 'query',
           required: false,
-          schema: { type: 'boolean', default: false },
-          description: 'Include match ranges for prefix and substring matches',
+          schema: { type: 'string', enum: ['relevance', 'recent', 'popular'], default: 'relevance' },
+          description: 'Sort order: relevance (exact matches first), recent (newest first), popular (by activity)',
         },
       ],
       responses: {
@@ -107,56 +110,51 @@ mergeOpenApiPaths({
       },
     },
   },
-  [`${base}/admin/zero-results`]: {
+  [`${base}/creators/trending`]: {
     get: {
-      tags: ['Search', 'Admin'],
-      summary: 'Top zero-result search queries',
-      description:
-        'Admin-only. Returns the most frequent normalized queries that returned no creators, counted per day in Redis. No personally identifying values are stored.',
-      security: [{ bearerAuth: [] }],
+      tags: ['Search'],
+      summary: 'Get trending creators',
+      description: 'Returns a list of trending creators sorted by most tips received.',
       parameters: [
-        {
-          name: 'days',
-          in: 'query',
-          required: false,
-          schema: { type: 'integer', minimum: 1, maximum: 30, default: 7 },
-        },
         {
           name: 'limit',
           in: 'query',
           required: false,
-          schema: { type: 'integer', minimum: 1, maximum: 50, default: 50 },
+          schema: { type: 'integer', minimum: 1, maximum: 50, default: 20 },
+        },
+        {
+          name: 'offset',
+          in: 'query',
+          required: false,
+          schema: { type: 'integer', minimum: 0, default: 0 },
         },
       ],
       responses: {
         '200': {
-          description: 'Most frequent zero-result queries',
+          description: 'Trending creators',
           content: {
             'application/json': {
               schema: {
                 type: 'object',
                 properties: {
-                  data: {
-                    type: 'array',
-                    items: {
-                      type: 'object',
-                      properties: {
-                        query: { type: 'string' },
-                        count: { type: 'integer' },
-                      },
-                      required: ['query', 'count'],
+                  data: { type: 'array', items: searchCreatorSchema },
+                  pagination: {
+                    type: 'object',
+                    properties: {
+                      limit: { type: 'integer' },
+                      offset: { type: 'integer' },
+                      total: { type: 'integer' },
+                      hasMore: { type: 'boolean' },
                     },
+                    required: ['limit', 'offset', 'total', 'hasMore'],
                   },
-                  days: { type: 'integer' },
-                  limit: { type: 'integer' },
                 },
-                required: ['data', 'days', 'limit'],
+                required: ['data', 'pagination'],
               },
             },
           },
         },
-        '401': { description: 'Authentication required' },
-        '403': { description: 'Admin role required' },
+        '400': { description: 'Validation error' },
       },
     },
   },

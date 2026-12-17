@@ -53,6 +53,7 @@ pub fn set_goal(
         description: description.clone(),
         deadline,
         active: true,
+        completed: false,
         created_at: now,
         reached_at: None,
     };
@@ -100,9 +101,18 @@ pub fn update_goal_progress(env: &Env, creator: &Address, tip_amount: i128) {
         goal.raised = goal.raised.saturating_add(tip_amount);
 
         let reached = goal.raised >= goal.target;
-        if reached && goal.reached_at.is_none() {
+        if reached && !goal.completed {
+            goal.completed = true;
             goal.reached_at = Some(env.ledger().timestamp());
             events::emit_goal_reached(env, creator, goal.target, goal.raised);
+            events::emit_goal_completed(
+                env,
+                creator,
+                goal.created_at,
+                goal.target,
+                goal.raised,
+                env.ledger().sequence(),
+            );
         }
 
         storage::set_active_goal(env, creator, &goal);
