@@ -1,5 +1,6 @@
 import { prisma } from '../../db/prisma.js';
 import { findSimilarCreators, isFuzzyCandidate } from './search.fuzzy.js';
+import { serializeCreator } from './search.serializer.js';
 import type { SearchCreatorsResponse } from './search.types.js';
 
 /**
@@ -10,6 +11,7 @@ export async function searchCreators(
   query: string,
   limit: number,
   offset: number,
+  highlight = false,
 ): Promise<SearchCreatorsResponse> {
   const where = {
     deletedAt: null,
@@ -45,7 +47,7 @@ export async function searchCreators(
   if (rows.length === 0 && total === 0 && isFuzzyCandidate(query)) {
     const fuzzy = await findSimilarCreators(query, limit, offset);
     return {
-      data: fuzzy.data,
+      data: fuzzy.data.map((row) => serializeCreator(row, query, highlight)),
       pagination: {
         limit,
         offset,
@@ -56,7 +58,7 @@ export async function searchCreators(
   }
 
   return {
-    data: rows,
+    data: rows.map((row) => serializeCreator(row, query, highlight)),
     pagination: {
       limit,
       offset,
