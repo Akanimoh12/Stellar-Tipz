@@ -65,6 +65,7 @@ const getKit = (network: WalletNetwork) => {
 };
 
 const AUTO_RECONNECT_TIMEOUT_MS = 5000;
+const WALLET_HEALTH_CHECK_INTERVAL_MS = 5000;
 
 export const SUPPORTED_WALLETS = [
   {
@@ -182,6 +183,37 @@ export const useWallet = () => {
     // Only run when hydrated
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [_hasHydrated]);
+
+  // Wallet extensions may be locked, disconnected, or switched to another
+  // account without an application event. Re-check the active address so a
+  // stale wallet session is removed promptly.
+  useEffect(() => {
+    if (!connected || !publicKey || !walletType) return;
+
+    let cancelled = false;
+    const checkWallet = async () => {
+      try {
+        kit.setWallet(walletType);
+        const { address } = await kit.getAddress();
+        if (!cancelled && address !== publicKey) {
+          disconnect();
+          setError('Your wallet account changed. Please reconnect your wallet.');
+        }
+      } catch (err) {
+        if (!cancelled) {
+          logger.warn('hooks/useWallet', 'Wallet session ended — extension is unavailable or locked', undefined, err instanceof Error ? err : new Error(String(err)));
+          disconnect();
+          setError('Your wallet was disconnected. Please reconnect your wallet.');
+        }
+      }
+    };
+
+    const intervalId = setInterval(() => { void checkWallet(); }, WALLET_HEALTH_CHECK_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(intervalId);
+    };
+  }, [connected, publicKey, walletType, kit, disconnect, setError]);
 
   const connectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 

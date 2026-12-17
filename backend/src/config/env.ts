@@ -22,6 +22,8 @@ const envSchema = z.object({
   CORS_ORIGIN: z.string().default('http://localhost:5173'),
 
   DATABASE_URL: z.string().url(),
+  DATABASE_POOL_SIZE: z.coerce.number().int().positive().default(10),
+  DATABASE_POOL_ALERT_THRESHOLD: z.coerce.number().min(0.1).max(1).default(0.8),
   REDIS_URL: z.string().url(),
 
   JWT_SECRET: z.string().min(8),
