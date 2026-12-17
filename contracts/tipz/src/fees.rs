@@ -30,6 +30,14 @@ use crate::errors::ContractError;
 /// Returns [`ContractError::OverflowError`] if `amount * fee_bps` overflows
 /// `i128`.
 pub fn calculate_fee(amount: i128, fee_bps: u32) -> Result<(i128, i128), ContractError> {
+    // The minimum-1-stroop rule would make the fee exceed a zero amount, and a
+    // negative amount is never a valid withdrawal (#1871).
+    if amount <= 0 {
+        return Err(ContractError::InvalidAmount);
+    }
+    if fee_bps > 10_000 {
+        return Err(ContractError::InvalidFee);
+    }
     if fee_bps == 0 {
         return Ok((0, amount));
     }
@@ -52,6 +60,35 @@ pub fn calculate_fee(amount: i128, fee_bps: u32) -> Result<(i128, i128), Contrac
     debug_assert_eq!(fee + net, amount);
 
     Ok((fee, net))
+}
+
+/// Property tests for [`calculate_fee`] (#1871). Every `fuzz_` test runs in
+/// `contract-fuzz.yml`. For a full local sweep, run:
+///
+/// ```text
+/// PROPTEST_CASES=1000000 cargo test -p tipz-contract fuzz_fee -- --nocapture
+/// ```
+#[cfg(test)]
+mod fuzz_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn fuzz_fee_split_invariants(amount in 1_i128..=i128::MAX, fee_bps in 0_u32..=10_000) {
+            match calculate_fee(amount, fee_bps) {
+                Ok((fee, net)) => {
+                    prop_assert_eq!(fee + net, amount);
+                    prop_assert!(fee >= 0 && fee <= amount);
+                    prop_assert!(net >= 0);
+                    if fee_bps > 0 {
+                        prop_assert!(fee >= 1);
+                    }
+                }
+                Err(err) => prop_assert_eq!(err, ContractError::OverflowError),
+            }
+        }
+    }
 }
 
 #[cfg(test)]
