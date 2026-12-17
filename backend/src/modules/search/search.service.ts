@@ -1,4 +1,5 @@
 import { prisma } from '../../db/prisma.js';
+import { recordZeroResult } from './zero-result.store.js';
 import type { SearchCreatorsResponse } from './search.types.js';
 
 /**
@@ -38,6 +39,12 @@ export async function searchCreators(
     }),
     prisma.user.count({ where }),
   ]);
+
+  if (rows.length === 0) {
+    void recordZeroResult(query).catch(() => {
+      // Analytics must never break a search request.
+    });
+  }
 
   return {
     data: rows,
