@@ -39,6 +39,7 @@ model User {
   leaderboardSnapshots LeaderboardSnapshot[]
   streak               Streak?
   withdrawals          Withdrawal[]
+  webhooks             WebhookSubscription[]
 }
 
 /// API key for service/admin access and webhook integrations.
@@ -50,6 +51,7 @@ model ApiKey {
   createdBy   User     @relation(fields: [createdById], references: [id], onDelete: Cascade)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+  webhooks    WebhookSubscription[]
 
   @@index([createdById])
 }
@@ -251,20 +253,52 @@ enum WebhookDeliveryStatus {
   FAILED
 }
 
-/// A single delivery attempt of a subscription billing event to a webhook
-/// consumer (e.g. notifying an integrator that a charge succeeded or failed).
+/// An integrator-registered webhook endpoint. Events are POSTed to `url`
+/// and signed with HMAC-SHA256 using `secret`.
+model WebhookSubscription {
+  id         String            @id @default(cuid())
+  url        String
+  events     String[]
+  secret     String
+  active     Boolean           @default(true)
+  userId     String?
+  user       User?             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  apiKeyId   String?
+  apiKey     ApiKey?           @relation(fields: [apiKeyId], references: [id], onDelete: Cascade)
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+  deliveries WebhookDelivery[]
+
+  @@index([userId])
+  @@index([apiKeyId])
+  @@index([active])
+}
+
+/// A single delivery attempt of an event to a webhook consumer. Billing events
+/// link to a Subscription; integrator events link to a WebhookSubscription.
+/// Replays create a new row pointing at the original via `replayOfId`.
 model WebhookDelivery {
   id             String                @id @default(cuid())
-  subscriptionId String
-  subscription   Subscription          @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  subscriptionId String?
+  subscription   Subscription?         @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  webhookId      String?
+  webhook        WebhookSubscription?  @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+  event          String?
+  payload        Json?
+  replayOfId     String?
+  replayOf       WebhookDelivery?      @relation("DeliveryReplays", fields: [replayOfId], references: [id], onDelete: SetNull)
+  replays        WebhookDelivery[]     @relation("DeliveryReplays")
   status         WebhookDeliveryStatus @default(PENDING)
   responseCode   Int?
+  latencyMs      Int?
   attempts       Int                   @default(0)
   nextAttemptAt  DateTime?
   createdAt      DateTime              @default(now())
   updatedAt      DateTime              @updatedAt
 
   @@index([subscriptionId])
+  @@index([webhookId])
+  @@index([replayOfId])
   @@index([status, nextAttemptAt])
 }
 

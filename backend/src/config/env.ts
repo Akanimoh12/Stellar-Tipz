@@ -50,6 +50,9 @@ const envSchema = z.object({
   REALTIME_PING_TIMEOUT_MS: z.coerce.number().default(20_000),
   REALTIME_REDIS_ADAPTER_ENABLED: z.string().default('false'),
 
+  /** Alert when |on-chain - DB| exceeds this many stroops (default 100 XLM). Issue #1900 */
+  RECONCILIATION_ALERT_THRESHOLD_STROOPS: z.coerce.number().int().nonnegative().default(1_000_000_000),
+
   LOG_LEVEL: z.string().default('info'),
   SENTRY_DSN: z.string().optional(),
 });

@@ -1,0 +1,15 @@
+# Prometheus alert rules for financial reconciliation (issue #1900).
+# The threshold is configurable via RECONCILIATION_ALERT_THRESHOLD_STROOPS on the
+# backend, which exports it as reconciliation_mismatch_threshold_stroops.
+groups:
+  - name: reconciliation
+    rules:
+      - alert: ReconciliationMismatchAboveThreshold
+        expr: reconciliation_mismatch_stroops > on(instance) reconciliation_mismatch_threshold_stroops
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "On-chain vs DB tip totals differ by {{ $value }} stroops"
+          description: "The last reconciliation run found a mismatch above the configured threshold."
+          runbook_url: "https://github.com/Akanimoh12/Stellar-Tipz/blob/main/docs/runbooks/reconciliation-mismatch.md"

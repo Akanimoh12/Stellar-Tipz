@@ -15,6 +15,10 @@ import { profilesRouter } from "./modules/profiles/profiles.routes.js";
 import { creditRouter } from "./modules/credit/credit.routes.js";
 import { leaderboardRouter } from "./modules/leaderboard/leaderboard.routes.js";
 import { analyticsRouter } from "./modules/analytics/analytics.routes.js";
+import { webhooksRouter } from "./modules/webhooks/webhooks.routes.js";
+import { payoutsRouter } from "./modules/withdrawals/payouts.routes.js";
+import { renderMetrics } from "./common/utils/metrics.js";
+import "./modules/reconciliation/financialReconciliation.js";
 
 /**
  * Builds and configures the Express application (no listening here — see server.ts).
@@ -58,12 +62,19 @@ export function createApp(): Express {
     });
   });
 
+  // Prometheus scrape endpoint.
+  app.get("/metrics", (_req, res) => {
+    res.type("text/plain; version=0.0.4").send(renderMetrics());
+  });
+
   // ── Feature routers mount here ───────────────────────────────
   app.use(`${env.API_BASE_PATH}/auth`, authRouter);
   app.use(`${env.API_BASE_PATH}/profiles`, profilesRouter);
   app.use(`${env.API_BASE_PATH}/credit`, creditRouter);
   app.use(`${env.API_BASE_PATH}/leaderboard`, leaderboardRouter);
   app.use(`${env.API_BASE_PATH}/analytics`, analyticsRouter);
+  app.use(`${env.API_BASE_PATH}/webhooks`, webhooksRouter);
+  app.use(`${env.API_BASE_PATH}/payouts`, payoutsRouter);
   // app.use(`${env.API_BASE_PATH}/tips`, tipsRouter);
   // ... (one issue per module)
   // ─────────────────────────────────────────────────────────────
