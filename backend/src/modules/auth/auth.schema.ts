@@ -16,6 +16,8 @@ export const verifySchema = z.object({
   signature: z.string().min(1, "Signature is required"),
   challenge: z.string().min(1, "Challenge is required"),
   network: z.enum(["LOCAL", "TESTNET", "FUTURENET", "MAINNET"]).optional(),
+  /** Opt in to httpOnly SameSite=Strict cookie refresh delivery (#1890). */
+  cookieMode: z.boolean().optional(),
 }).strict();
 
 export const refreshSchema = z.object({

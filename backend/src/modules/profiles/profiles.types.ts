@@ -1,3 +1,8 @@
+export interface ProfileLink {
+  type: string;
+  url: string;
+}
+
 export interface Profile {
   id: string;
   stellarAddress: string;
@@ -7,6 +12,7 @@ export interface Profile {
   imageUrl: string | null;
   avatarCid: string | null;
   xHandle: string | null;
+  links: ProfileLink[];
   creditScore: number | null;
   creditTier: string | null;
   createdAt: Date;
@@ -22,6 +28,7 @@ export interface ProfileResponse {
   imageUrl: string | null;
   avatarCid: string | null;
   xHandle: string | null;
+  links: ProfileLink[];
   creditScore: number | null;
   creditTier: string | null;
   createdAt: string;
@@ -37,6 +44,7 @@ export interface UpdateProfileRequest {
   imageUrl?: string;
   avatarCid?: string;
   xHandle?: string;
+  links?: ProfileLink[];
   minTipAmount?: string;
 }
 
@@ -47,4 +55,5 @@ export interface CreateProfileRequest {
   imageUrl?: string;
   avatarCid?: string;
   xHandle?: string;
+  links?: ProfileLink[];
 }

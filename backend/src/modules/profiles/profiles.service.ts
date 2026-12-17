@@ -57,6 +57,7 @@ export async function getProfileById(userId: string): Promise<ProfileResponseDto
       imageUrl: true,
       avatarCid: true,
       xHandle: true,
+      links: true,
       deletedAt: true,
       createdAt: true,
       updatedAt: true,
@@ -91,6 +92,7 @@ export async function getProfileByUsername(
       imageUrl: true,
       avatarCid: true,
       xHandle: true,
+      links: true,
       deletedAt: true,
       createdAt: true,
       updatedAt: true,
@@ -137,6 +139,7 @@ export async function getProfileByAddress(
       imageUrl: true,
       avatarCid: true,
       xHandle: true,
+      links: true,
       deletedAt: true,
       createdAt: true,
       updatedAt: true,
@@ -196,6 +199,7 @@ export async function updateProfile(
         imageUrl: true,
         avatarCid: true,
         xHandle: true,
+        links: true,
         createdAt: true,
         updatedAt: true,
         creditScore: {
@@ -244,6 +248,7 @@ export async function listProfiles(
         imageUrl: true,
         avatarCid: true,
         xHandle: true,
+        links: true,
         createdAt: true,
         updatedAt: true,
         creditScore: {
@@ -329,6 +334,7 @@ export async function reactivateProfile(userId: string): Promise<ProfileResponse
       imageUrl: true,
       avatarCid: true,
       xHandle: true,
+      links: true,
       createdAt: true,
       updatedAt: true,
       creditScore: {

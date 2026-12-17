@@ -23,6 +23,8 @@ balancesRouter.get('/me', requireAuth, withdrawalsController.getMyBalance);
 // Scheduled (auto) payouts — opt-in creator configuration.
 withdrawalsRouter.get('/payout-schedule', requireAuth, payoutsController.getMyPayoutSchedule);
 withdrawalsRouter.put('/payout-schedule', requireAuth, payoutsController.updateMyPayoutSchedule);
+// Idempotent payout creation (#1898) — requires an Idempotency-Key header.
+withdrawalsRouter.post('/payouts/trigger', requireAuth, payoutsController.triggerPayoutController);
 
 const wdBase = `${env.API_BASE_PATH}/withdrawals`;
 const balBase = `${env.API_BASE_PATH}/balances`;
@@ -291,6 +293,29 @@ mergeOpenApiPaths({
         '200': { description: 'Configuration updated' },
         '400': { description: 'Invalid input' },
         '401': { description: 'Unauthorized' },
+      },
+    },
+  },
+  [`${wdBase}/payouts/trigger`]: {
+    post: {
+      tags: ['Withdrawals'],
+      summary: 'Trigger an idempotent payout',
+      description:
+        'Creates a payout for the authenticated creator. Replaying the same Idempotency-Key returns the original result.',
+      security: [{ bearerAuth: [] }],
+      parameters: [
+        {
+          name: 'Idempotency-Key',
+          in: 'header',
+          required: true,
+          schema: { type: 'string' },
+        },
+      ],
+      responses: {
+        '200': { description: 'Payout attempt result' },
+        '400': { description: 'Missing Idempotency-Key header' },
+        '401': { description: 'Unauthorized' },
+        '404': { description: 'Payout schedule not found' },
       },
     },
   },

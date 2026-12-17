@@ -53,6 +53,15 @@ export interface VerifyRequest {
   signature: string;
   challenge: string;
   network?: string;
+  /** Opt in to httpOnly SameSite=Strict cookie refresh delivery (#1890). */
+  cookieMode?: boolean;
+}
+
+/** Response when cookie mode is enabled: no refresh token in the body. */
+export interface CookieTokenResponse {
+  accessToken: string;
+  csrfToken: string;
+  tokenType: 'Bearer';
 }
 
 export interface RefreshRequest {

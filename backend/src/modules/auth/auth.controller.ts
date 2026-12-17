@@ -17,6 +17,14 @@ import {
 } from "./auth.service.js";
 import { challengeSchema, verifySchema, refreshSchema } from "./auth.schema.js";
 import type { AuthPayload } from "./auth.types.js";
+import {
+  assertMatchingCsrfToken,
+  clearRefreshTokenCookies,
+  cookieModeRequested,
+  generateCsrfToken,
+  refreshTokenFromRequest,
+  setRefreshTokenCookies,
+} from "./auth.cookies.js";
 
 /**
  * POST /auth/challenge
@@ -60,6 +68,15 @@ export async function verifyController(
       req.ip,
       getSessionMetadata(req.get("user-agent"), req.ip),
     );
+
+    if (cookieModeRequested(req)) {
+      const csrfToken = generateCsrfToken();
+      setRefreshTokenCookies(res, tokens.refreshToken, csrfToken);
+      // The refresh token is httpOnly now — never mirror it into the JSON body.
+      res.json({ accessToken: tokens.accessToken, csrfToken, tokenType: "Bearer" });
+      return;
+    }
+
     res.json(tokens);
   } catch (error) {
     if (error instanceof z.ZodError) {
@@ -127,11 +144,28 @@ export async function refreshController(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const { refreshToken } = refreshSchema.parse(req.body);
+    const fromCookie = refreshTokenFromRequest(req);
+    let refreshToken: string;
+    if (fromCookie) {
+      // Cookie mode: require the double-submit CSRF token before rotating.
+      assertMatchingCsrfToken(req);
+      refreshToken = fromCookie;
+    } else {
+      refreshToken = refreshSchema.parse(req.body).refreshToken;
+    }
+
     const tokens = await refreshTokens(
       refreshToken,
       getSessionMetadata(req.get("user-agent"), req.ip),
     );
+
+    if (fromCookie) {
+      const csrfToken = generateCsrfToken();
+      setRefreshTokenCookies(res, tokens.refreshToken, csrfToken);
+      res.json({ accessToken: tokens.accessToken, csrfToken, tokenType: "Bearer" });
+      return;
+    }
+
     res.json(tokens);
   } catch (error) {
     if (error instanceof z.ZodError) {
@@ -152,8 +186,10 @@ export async function logoutController(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const { refreshToken } = refreshSchema.parse(req.body);
+    const fromCookie = refreshTokenFromRequest(req);
+    const refreshToken = fromCookie ?? refreshSchema.parse(req.body).refreshToken;
     await revokeRefreshToken(refreshToken);
+    if (fromCookie) clearRefreshTokenCookies(res);
     res.json({ message: "Logged out successfully" });
   } catch (error) {
     if (error instanceof z.ZodError) {

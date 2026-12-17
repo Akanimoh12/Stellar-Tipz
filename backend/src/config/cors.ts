@@ -19,6 +19,38 @@
 const WILDCARD = '*';
 const LOCALHOST_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 
+/**
+ * CORS must allow credentialed requests for cookie-mode refresh tokens
+ * (issue #1890), including the double-submit CSRF header and the opt-in header.
+ * A wildcard origin is never acceptable with `credentials: true` (issue #078).
+ */
+export type CorsMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'OPTIONS';
+export const CORS_METHODS: CorsMethod[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
+export const CORS_ALLOWED_HEADERS = [
+  'Content-Type',
+  'Authorization',
+  'x-request-id',
+  'X-CSRF-Token',
+  'X-Cookie-Refresh',
+];
+
+export interface CorsOptions {
+  origin: string | string[];
+  credentials: boolean;
+  methods: CorsMethod[];
+  allowedHeaders: string[];
+}
+
+/** Builds the shared CORS options. Kept free of env imports to avoid cycles. */
+export function buildCorsOptions(origin: string | string[]): CorsOptions {
+  return {
+    origin,
+    credentials: true,
+    methods: CORS_METHODS,
+    allowedHeaders: CORS_ALLOWED_HEADERS,
+  };
+}
+
 /** Parse a comma-separated `CORS_ORIGIN` value into validated absolute origins. */
 export function parseCorsOrigins(raw: string): string[] {
   const nodeEnv = process.env.NODE_ENV ?? 'development';

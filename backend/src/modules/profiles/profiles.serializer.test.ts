@@ -48,6 +48,7 @@ describe('serializeProfile', () => {
       creditScore: null,
       creditTier: 'New',
       xHandle: 'testhandle',
+      links: [],
       createdAt: '2026-01-15T10:30:00.000Z',
       updatedAt: '2026-06-20T14:45:00.000Z',
       tipsCount: 42,

@@ -24,6 +24,8 @@ model User {
   imageUrl      String?
   avatarCid     String?
   xHandle       String?
+  /// Validated https-only social links (issue #1897): [{ type, url }], max 5.
+  links         Json    @default("[]")
   /// Optional creator category used to filter category leaderboards.
   category      String?
   role          String   @default("user")
@@ -571,4 +573,17 @@ model DeadLetterJob {
 
   @@index([queue])
   @@index([failedAt])
+}
+
+/// Durable idempotency records for payout creation (issue #1898).
+/// The helper currently uses an in-memory store; migrate to this model in
+/// multi-instance deployments by keying on `key` with a unique constraint.
+model PayoutIdempotency {
+  key       String   @id
+  scope     String   @default("payout")
+  result    Json
+  createdAt DateTime @default(now())
+  expiresAt DateTime?
+
+  @@index([expiresAt])
 }
