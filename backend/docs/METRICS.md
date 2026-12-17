@@ -9,6 +9,7 @@ indexer and the jobs runner. Three layers build on one registry
 | Registry, default process metrics, `/metrics` endpoints, access control | `prometheus.ts`, `metricsServer.ts`, `metrics.ts` | #1346 |
 | RED metrics (rate, errors, duration) per HTTP route | `httpMetrics.ts` | #1347 |
 | Business outcomes: tips, volume, withdrawals, registrations, subscription charges | `businessMetrics.ts` | #1348 |
+| Reconciliation mismatch (`tipz_reconciliation_mismatch_stroops`, `tipz_reconciliation_mismatch_threshold_stroops`), alerted by `monitoring/prometheus/rules/reconciliation-alerts.yml` | `modules/reconciliation/financialReconciliation.ts` | #1900 |
 
 Dashboards and alert rules live in `backend/observability/`.
 

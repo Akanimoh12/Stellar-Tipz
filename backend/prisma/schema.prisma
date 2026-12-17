@@ -331,11 +331,19 @@ model WebhookDelivery {
   responseCode   Int?
   attempts       Int                   @default(0)
   nextAttemptAt  DateTime?
+  /// Event name and signed envelope, kept so the delivery can be replayed.
+  event          String?
+  payload        Json?
+  /// Set when this delivery is a manual replay of another delivery.
+  replayOfId     String?
+  replayOf       WebhookDelivery?      @relation("WebhookDeliveryReplays", fields: [replayOfId], references: [id], onDelete: SetNull)
+  replays        WebhookDelivery[]     @relation("WebhookDeliveryReplays")
   createdAt      DateTime              @default(now())
   updatedAt      DateTime              @updatedAt
   attemptHistory WebhookDeliveryAttempt[]
 
   @@index([subscriptionId])
+  @@index([replayOfId])
   @@index([status, nextAttemptAt])
 }
 
