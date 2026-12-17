@@ -39,6 +39,9 @@
   "author": "",
   "license": "MIT",
   "type": "commonjs",
+  "engines": {
+    "node": ">=20.19.0"
+  },
   "bugs": {
     "url": "https://github.com/Akanimoh12/Stellar-Tipz/issues"
   },
