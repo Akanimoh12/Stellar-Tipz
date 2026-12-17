@@ -49,6 +49,33 @@ function calcPercent(profile: Profile): number {
   return Math.round((done / ITEMS.length) * 100);
 }
 
+/** Lists the fields a creator has not filled in. Renders nothing once complete. */
+export const MissingProfileFields: React.FC<{ profile: Profile; showEditLink?: boolean }> = ({
+  profile,
+  showEditLink = false,
+}) => {
+  const missing = ITEMS.filter((item) => !item.complete(profile));
+  if (missing.length === 0) return null;
+
+  return (
+    <section aria-labelledby="missing-fields-heading" className="border-4 border-black bg-white p-4">
+      <h2 id="missing-fields-heading" className="text-sm font-black uppercase">
+        Missing from your profile
+      </h2>
+      <ul className="mt-2 list-disc pl-5 text-sm font-bold">
+        {missing.map((item) => (
+          <li key={item.key}>{item.label}</li>
+        ))}
+      </ul>
+      {showEditLink && (
+        <Link to="/profile/edit" className="mt-3 inline-block text-sm font-bold underline">
+          Edit profile
+        </Link>
+      )}
+    </section>
+  );
+};
+
 const ProfileCompletion: React.FC = () => {
   const { profile } = useDashboardContext();
   const [dismissed, setDismissed] = useState(

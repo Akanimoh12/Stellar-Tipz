@@ -4,6 +4,8 @@ import { QRCodeCanvas, QRCodeSVG } from "qrcode.react";
 
 import Button from "@/components/ui/Button";
 import Card from "@/components/ui/Card";
+import { MAX_MESSAGE_LENGTH } from "@/helpers/validation";
+import { buildShareableTipUrl } from "@/features/tipping/tipLink";
 
 const TIP_DOMAIN = import.meta.env.VITE_APP_URL || window.location.origin;
 
@@ -12,6 +14,8 @@ type QRFormat = "png" | "svg";
 
 interface TipQRCodeProps {
   username: string;
+  defaultAmount?: string;
+  defaultMessage?: string;
   className?: string;
 }
 
@@ -20,15 +24,27 @@ const sizeOptions: Record<QRSize, { label: string; pixels: number }> = {
   large: { label: "Print", pixels: 420 },
 };
 
-const buildTipUrl = (username: string) =>
-  `${TIP_DOMAIN}/@${username.replace(/^@/, "")}`;
-
-const TipQRCode: React.FC<TipQRCodeProps> = ({ username, className = "" }) => {
+const TipQRCode: React.FC<TipQRCodeProps> = ({
+  username,
+  defaultAmount = "",
+  defaultMessage = "",
+  className = "",
+}) => {
   const [size, setSize] = useState<QRSize>("small");
   const [format, setFormat] = useState<QRFormat>("png");
+  const [presetAmount, setPresetAmount] = useState(defaultAmount);
+  const [presetMessage, setPresetMessage] = useState(defaultMessage);
   const [copied, setCopied] = useState(false);
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const tipUrl = useMemo(() => buildTipUrl(username), [username]);
+  const tipUrl = useMemo(
+    () =>
+      buildShareableTipUrl(username, {
+        amount: presetAmount,
+        message: presetMessage,
+        origin: TIP_DOMAIN,
+      }),
+    [username, presetAmount, presetMessage],
+  );
   const pixels = sizeOptions[size].pixels;
 
   const filename = `tipz-${username.replace(/^@/, "")}-qr.${format}`;
@@ -163,6 +179,31 @@ const TipQRCode: React.FC<TipQRCodeProps> = ({ username, className = "" }) => {
         <p className="max-w-full break-all border-2 border-black bg-yellow-100 px-3 py-2 text-center font-mono text-sm font-bold">
           {tipUrl}
         </p>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="space-y-1 text-xs font-black uppercase">
+          <span>Preset amount (XLM, optional)</span>
+          <input
+            type="text"
+            inputMode="decimal"
+            value={presetAmount}
+            onChange={(event) => setPresetAmount(event.target.value)}
+            placeholder="e.g. 10"
+            className="w-full border-2 border-black bg-white px-3 py-2 text-sm font-bold text-black dark:bg-gray-900 dark:text-white"
+          />
+        </label>
+        <label className="space-y-1 text-xs font-black uppercase">
+          <span>Preset message (optional)</span>
+          <input
+            type="text"
+            maxLength={MAX_MESSAGE_LENGTH}
+            value={presetMessage}
+            onChange={(event) => setPresetMessage(event.target.value)}
+            placeholder="e.g. Coffee on me!"
+            className="w-full border-2 border-black bg-white px-3 py-2 text-sm font-bold text-black dark:bg-gray-900 dark:text-white"
+          />
+        </label>
       </div>
 
       <div className="flex flex-wrap items-center gap-3">

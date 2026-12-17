@@ -75,6 +75,29 @@ updates:
           - "stellar*"
     versioning-strategy: increase
 
+  # JavaScript dependencies for the backend
+  - package-ecosystem: "npm"
+    directory: "/backend"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "00:00"
+    open-pull-requests-limit: 10
+    labels:
+      - "dependencies"
+      - "javascript"
+    commit-message:
+      prefix: "chore(deps)"
+      include: "scope"
+    reviewers:
+      - "akan_nigeria"
+    groups:
+      backend-production:
+        dependency-type: "production"
+      backend-development:
+        dependency-type: "development"
+    versioning-strategy: increase
+
   # GitHub Actions
   - package-ecosystem: "github-actions"
     directory: "/"

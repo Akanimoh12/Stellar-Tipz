@@ -24,7 +24,7 @@ fn initialize_contract(
     client: &TipzContractClient,
     admin: &Address,
     fee_collector: &Address,
-) {
+) -> (Address, token::StellarAssetClient<'static>) {
     let token_admin = Address::generate(env);
     let token_contract = env.register_stellar_asset_contract_v2(token_admin.clone());
     let native_token = token_contract.address();
@@ -34,6 +34,7 @@ fn initialize_contract(
     token_admin_client.mint(admin, &10_000_000_000);
     
     client.initialize(admin, fee_collector, &200, &native_token);
+    (native_token, token_admin_client)
 }
 
 fn register_profile(
@@ -60,7 +61,8 @@ fn test_refund_within_window() {
     let tipper = Address::generate(&env);
     let creator = Address::generate(&env);
 
-    initialize_contract(&env, &client, &admin, &fee_collector);
+    let (_native_token, token_admin_client) = initialize_contract(&env, &client, &admin, &fee_collector);
+    token_admin_client.mint(&tipper, &10_000_000_000);
     register_profile(&client, &creator, "creator");
 
     // Send a tip
@@ -116,7 +118,8 @@ fn test_refund_after_window_fails() {
     let tipper = Address::generate(&env);
     let creator = Address::generate(&env);
 
-    initialize_contract(&env, &client, &admin, &fee_collector);
+    let (_native_token, token_admin_client) = initialize_contract(&env, &client, &admin, &fee_collector);
+    token_admin_client.mint(&tipper, &10_000_000_000);
     register_profile(&client, &creator, "creator");
 
     // Send a tip
@@ -157,7 +160,8 @@ fn test_auto_approve_after_timeout() {
     let tipper = Address::generate(&env);
     let creator = Address::generate(&env);
 
-    initialize_contract(&env, &client, &admin, &fee_collector);
+    let (_native_token, token_admin_client) = initialize_contract(&env, &client, &admin, &fee_collector);
+    token_admin_client.mint(&tipper, &10_000_000_000);
     register_profile(&client, &creator, "creator");
 
     // Send a tip
@@ -211,7 +215,8 @@ fn test_creator_rejects_refund() {
     let tipper = Address::generate(&env);
     let creator = Address::generate(&env);
 
-    initialize_contract(&env, &client, &admin, &fee_collector);
+    let (_native_token, token_admin_client) = initialize_contract(&env, &client, &admin, &fee_collector);
+    token_admin_client.mint(&tipper, &10_000_000_000);
     register_profile(&client, &creator, "creator");
 
     // Send a tip
@@ -251,7 +256,8 @@ fn test_refund_already_requested() {
     let tipper = Address::generate(&env);
     let creator = Address::generate(&env);
 
-    initialize_contract(&env, &client, &admin, &fee_collector);
+    let (_native_token, token_admin_client) = initialize_contract(&env, &client, &admin, &fee_collector);
+    token_admin_client.mint(&tipper, &10_000_000_000);
     register_profile(&client, &creator, "creator");
 
     // Send a tip
@@ -284,7 +290,8 @@ fn test_refund_not_tipper() {
     let creator = Address::generate(&env);
     let other_user = Address::generate(&env);
 
-    initialize_contract(&env, &client, &admin, &fee_collector);
+    let (_native_token, token_admin_client) = initialize_contract(&env, &client, &admin, &fee_collector);
+    token_admin_client.mint(&tipper, &10_000_000_000);
     register_profile(&client, &creator, "creator");
 
     // Send a tip
@@ -314,7 +321,8 @@ fn test_refund_not_creator_approve() {
     let creator = Address::generate(&env);
     let other_user = Address::generate(&env);
 
-    initialize_contract(&env, &client, &admin, &fee_collector);
+    let (_native_token, token_admin_client) = initialize_contract(&env, &client, &admin, &fee_collector);
+    token_admin_client.mint(&tipper, &10_000_000_000);
     register_profile(&client, &creator, "creator");
 
     // Send a tip
@@ -346,7 +354,8 @@ fn test_refund_already_processed() {
     let tipper = Address::generate(&env);
     let creator = Address::generate(&env);
 
-    initialize_contract(&env, &client, &admin, &fee_collector);
+    let (_native_token, token_admin_client) = initialize_contract(&env, &client, &admin, &fee_collector);
+    token_admin_client.mint(&tipper, &10_000_000_000);
     register_profile(&client, &creator, "creator");
 
     // Send a tip
@@ -384,7 +393,8 @@ fn test_refund_tip_not_found() {
     let fee_collector = Address::generate(&env);
     let tipper = Address::generate(&env);
 
-    initialize_contract(&env, &client, &admin, &fee_collector);
+    let (_native_token, token_admin_client) = initialize_contract(&env, &client, &admin, &fee_collector);
+    token_admin_client.mint(&tipper, &10_000_000_000);
 
     // Try to request refund for non-existent tip
     let result = client.try_request_refund(&tipper, &999_u32);
@@ -398,19 +408,22 @@ fn test_refund_config_admin_only() {
     let fee_collector = Address::generate(&env);
     let non_admin = Address::generate(&env);
 
-    initialize_contract(&env, &client, &admin, &fee_collector);
+    let (_native_token, token_admin_client) = initialize_contract(&env, &client, &admin, &fee_collector);
 
     // Get default config
     let config = client.get_refund_config();
     assert_eq!(config.request_window_secs, 86400); // 24 hours
     assert_eq!(config.response_window_secs, 172800); // 48 hours
     assert_eq!(config.non_refundable_fee_bps, 200); // 2%
+    assert_eq!(config.refund_window_ledgers, 12096);
 
     // Admin can update config
     let new_config = RefundConfig {
         request_window_secs: 43200, // 12 hours
         response_window_secs: 86400, // 24 hours
         non_refundable_fee_bps: 300, // 3%
+        request_ttl_ledgers: 518400,
+        refund_window_ledgers: 12096,
     };
     client.set_refund_config(&admin, &new_config);
 
@@ -418,6 +431,7 @@ fn test_refund_config_admin_only() {
     assert_eq!(updated_config.request_window_secs, 43200);
     assert_eq!(updated_config.response_window_secs, 86400);
     assert_eq!(updated_config.non_refundable_fee_bps, 300);
+    assert_eq!(updated_config.refund_window_ledgers, 12096);
 
     // Non-admin cannot update config
     let result = client.try_set_refund_config(&non_admin, &new_config);
@@ -432,7 +446,8 @@ fn test_refund_updates_credit_score() {
     let tipper = Address::generate(&env);
     let creator = Address::generate(&env);
 
-    initialize_contract(&env, &client, &admin, &fee_collector);
+    let (_native_token, token_admin_client) = initialize_contract(&env, &client, &admin, &fee_collector);
+    token_admin_client.mint(&tipper, &10_000_000_000);
     register_profile(&client, &creator, "creator");
 
     // Send a tip
@@ -469,7 +484,8 @@ fn test_refund_multiple_tips() {
     let tipper = Address::generate(&env);
     let creator = Address::generate(&env);
 
-    initialize_contract(&env, &client, &admin, &fee_collector);
+    let (_native_token, token_admin_client) = initialize_contract(&env, &client, &admin, &fee_collector);
+    token_admin_client.mint(&tipper, &10_000_000_000);
     register_profile(&client, &creator, "creator");
 
     // Send multiple tips
@@ -504,7 +520,8 @@ fn test_process_pending_refunds_multiple() {
     let tipper = Address::generate(&env);
     let creator = Address::generate(&env);
 
-    initialize_contract(&env, &client, &admin, &fee_collector);
+    let (_native_token, token_admin_client) = initialize_contract(&env, &client, &admin, &fee_collector);
+    token_admin_client.mint(&tipper, &10_000_000_000);
     register_profile(&client, &creator, "creator");
 
     // Send multiple tips
@@ -553,6 +570,38 @@ fn test_process_pending_refunds_multiple() {
 }
 
 #[test]
+fn test_refund_partial_withdrawal_does_not_over_refund() {
+    let (env, _contract_id, client) = setup_test_env();
+    let admin = Address::generate(&env);
+    let fee_collector = Address::generate(&env);
+    let tipper = Address::generate(&env);
+    let creator = Address::generate(&env);
+
+    initialize_contract(&env, &client, &admin, &fee_collector);
+    register_profile(&client, &creator, "creator");
+
+    let tip_amount = 1_000_000_i128;
+    client.send_tip(
+        &tipper,
+        &creator,
+        &tip_amount,
+        &String::from_str(&env, "Great work!"),
+        &false,
+        &false,
+    );
+
+    client.withdraw_tips(&creator, &400_000_i128);
+
+    let tip_id = 0_u32;
+    client.request_refund(&tipper, &tip_id);
+    client.approve_refund(&creator, &tip_id);
+
+    let profile = client.get_profile(&creator);
+    assert_eq!(profile.profile.balance, 0);
+    assert_eq!(profile.profile.total_tips_received, 0);
+}
+
+#[test]
 fn test_refund_no_request_exists() {
     let (env, _contract_id, client) = setup_test_env();
     let admin = Address::generate(&env);
@@ -561,6 +610,62 @@ fn test_refund_no_request_exists() {
     let creator = Address::generate(&env);
 
     initialize_contract(&env, &client, &admin, &fee_collector);
+    register_profile(&client, &creator, "creator");
+
+    for _ in 0..3 {
+        client.send_tip(
+            &tipper,
+            &creator,
+            &1_000_000_i128,
+            &String::from_str(&env, "Great work!"),
+            &false,
+            &false,
+        );
+    }
+    for tip_id in 0..3 {
+        client.request_refund(&tipper, &tip_id);
+    }
+
+    env.ledger().set(LedgerInfo {
+        timestamp: env.ledger().timestamp() + 49 * 3600,
+        protocol_version: 20,
+        sequence_number: env.ledger().sequence(),
+        network_id: Default::default(),
+        base_reserve: 10,
+        min_temp_entry_ttl: 10,
+        min_persistent_entry_ttl: 10,
+        max_entry_ttl: 3110400,
+    });
+
+    let (processed1, cursor1) = client.process_pending_refunds_from(&0, &1);
+    assert_eq!(processed1, 1);
+    assert!(cursor1 > 0);
+
+    client.approve_refund(&creator, &1);
+
+    let (processed2, cursor2) = client.process_pending_refunds_from(&cursor1, &10);
+    assert!(processed2 >= 1);
+    assert_eq!(cursor2, 0);
+
+    let request0 = client.get_refund_request(&0).unwrap();
+    let request1 = client.get_refund_request(&1).unwrap();
+    let request2 = client.get_refund_request(&2).unwrap();
+
+    assert_eq!(request0.status, RefundStatus::AutoApproved);
+    assert_eq!(request1.status, RefundStatus::Approved);
+    assert_eq!(request2.status, RefundStatus::AutoApproved);
+}
+
+#[test]
+fn test_refund_no_request_exists() {
+    let (env, _contract_id, client) = setup_test_env();
+    let admin = Address::generate(&env);
+    let fee_collector = Address::generate(&env);
+    let tipper = Address::generate(&env);
+    let creator = Address::generate(&env);
+
+    let (_native_token, token_admin_client) = initialize_contract(&env, &client, &admin, &fee_collector);
+    token_admin_client.mint(&tipper, &10_000_000_000);
     register_profile(&client, &creator, "creator");
 
     // Send a tip
@@ -583,4 +688,99 @@ fn test_refund_no_request_exists() {
     // Try to reject refund without requesting first
     let result = client.try_reject_refund(&creator, &tip_id);
     assert!(result.is_err());
+}
+
+
+#[test]
+fn test_refund_after_ledger_window_fails() {
+    let (env, _contract_id, client) = setup_test_env();
+    let admin = Address::generate(&env);
+    let fee_collector = Address::generate(&env);
+    let tipper = Address::generate(&env);
+    let creator = Address::generate(&env);
+
+    let (_native_token, token_admin_client) = initialize_contract(&env, &client, &admin, &fee_collector);
+    token_admin_client.mint(&tipper, &10_000_000_000);
+    register_profile(&client, &creator, "creator");
+
+    let tip_amount = 1_000_000_i128;
+    client.send_tip(
+        &tipper,
+        &creator,
+        &tip_amount,
+        &String::from_str(&env, "Great work!"),
+        &false,
+        &false,
+    );
+
+    let cfg = RefundConfig {
+        request_window_secs: 86400,
+        response_window_secs: 172800,
+        non_refundable_fee_bps: 200,
+        request_ttl_ledgers: 518400,
+        refund_window_ledgers: 10,
+    };
+    client.set_refund_config(&admin, &cfg);
+
+    env.ledger().set(LedgerInfo {
+        timestamp: 1000,
+        protocol_version: 20,
+        sequence_number: 100,
+        network_id: Default::default(),
+        base_reserve: 10,
+        min_temp_entry_ttl: 100,
+        min_persistent_entry_ttl: 100,
+        max_entry_ttl: 1000000,
+    });
+
+    let result = client.try_request_refund(&tipper, &0_u32);
+    assert!(result.is_err());
+}
+
+#[test]
+fn test_refund_at_exact_ledger_window_succeeds() {
+    let (env, _contract_id, client) = setup_test_env();
+    let admin = Address::generate(&env);
+    let fee_collector = Address::generate(&env);
+    let tipper = Address::generate(&env);
+    let creator = Address::generate(&env);
+
+    let (_native_token, token_admin_client) = initialize_contract(&env, &client, &admin, &fee_collector);
+    token_admin_client.mint(&tipper, &10_000_000_000);
+    register_profile(&client, &creator, "creator");
+
+    let tip_amount = 1_000_000_i128;
+    client.send_tip(
+        &tipper,
+        &creator,
+        &tip_amount,
+        &String::from_str(&env, "Great work!"),
+        &false,
+        &false,
+    );
+
+    let cfg = RefundConfig {
+        request_window_secs: 86400,
+        response_window_secs: 172800,
+        non_refundable_fee_bps: 200,
+        request_ttl_ledgers: 518400,
+        refund_window_ledgers: 10,
+    };
+    client.set_refund_config(&admin, &cfg);
+
+    let start = env.ledger().sequence();
+    env.ledger().set(LedgerInfo {
+        timestamp: 1000,
+        protocol_version: 20,
+        sequence_number: start + 10,
+        network_id: Default::default(),
+        base_reserve: 10,
+        min_temp_entry_ttl: 100,
+        min_persistent_entry_ttl: 100,
+        max_entry_ttl: 1000000,
+    });
+
+    client.request_refund(&tipper, &0_u32);
+    let request = client.get_refund_request(&0_u32).unwrap();
+    assert_eq!(request.status, RefundStatus::Pending);
 }
