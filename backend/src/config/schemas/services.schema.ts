@@ -7,6 +7,10 @@ export const servicesEnvSchema = z.object({
   REALTIME_REDIS_ADAPTER_ENABLED: booleanString,
   EMAIL_WEBHOOK_URL: z.string().url().optional(),
   NOTIFICATION_RECEIPT_SECRET: z.string().min(32).optional(),
+  /** Cron expression for the weekly earnings digest email (issue #1909). Default: Mondays 09:00 UTC. */
+  WEEKLY_DIGEST_CRON: z.string().default('0 9 * * 1'),
+  /** Public URL of the digest unsubscribe endpoint; a signed token is appended as ?token= (issue #1909). */
+  EMAIL_UNSUBSCRIBE_URL: z.string().url().default('http://localhost:4000/api/v1/email/unsubscribe'),
   REALTIME_CATCHUP_LIMIT: z.coerce.number().int().min(1).max(1000).default(100),
   REALTIME_CATCHUP_TTL_SECONDS: z.coerce.number().int().min(1).max(86400).default(3600),
 

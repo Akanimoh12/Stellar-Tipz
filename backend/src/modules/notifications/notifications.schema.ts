@@ -23,6 +23,9 @@ export const updateNotificationPreferencesSchema = z
     tipReceived: z.boolean().optional(),
     goalReached: z.boolean().optional(),
     subscriptionCharged: z.boolean().optional(),
+    /** Weekly earnings digest opt-in and destination address (issue #1909). */
+    weeklyDigest: z.boolean().optional(),
+    digestEmail: z.string().email().max(254).nullable().optional(),
   })
   .strict()
   .refine((data) => Object.keys(data).length > 0, {

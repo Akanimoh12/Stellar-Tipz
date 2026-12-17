@@ -155,6 +155,8 @@ function formatPreferences(pref: {
   subscriptionCharged: boolean
   batchingEnabled: boolean
   batchingWindowSeconds: number
+  weeklyDigest: boolean
+  digestEmail: string | null
   updatedAt: Date
 }): NotificationPreferenceResponse {
   return {
@@ -163,6 +165,8 @@ function formatPreferences(pref: {
     subscriptionCharged: pref.subscriptionCharged,
     batchingEnabled: pref.batchingEnabled,
     batchingWindowSeconds: pref.batchingWindowSeconds,
+    weeklyDigest: pref.weeklyDigest,
+    digestEmail: pref.digestEmail,
     updatedAt: pref.updatedAt.toISOString(),
   };
 }
@@ -177,6 +181,8 @@ export async function getPreferences(userId: string): Promise<NotificationPrefer
       subscriptionCharged: true,
       batchingEnabled: false,
       batchingWindowSeconds: 300,
+      weeklyDigest: true,
+      digestEmail: null,
       updatedAt: new Date(0).toISOString(),
     };
   }
@@ -197,6 +203,8 @@ export async function updatePreferences(
       subscriptionCharged: patch.subscriptionCharged,
       batchingEnabled: patch.batchingEnabled,
       batchingWindowSeconds: patch.batchingWindowSeconds,
+      weeklyDigest: patch.weeklyDigest,
+      digestEmail: patch.digestEmail,
     },
     update: {
       tipReceived: patch.tipReceived,
@@ -204,6 +212,8 @@ export async function updatePreferences(
       subscriptionCharged: patch.subscriptionCharged,
       batchingEnabled: patch.batchingEnabled,
       batchingWindowSeconds: patch.batchingWindowSeconds,
+      weeklyDigest: patch.weeklyDigest,
+      digestEmail: patch.digestEmail,
     },
   });
   return formatPreferences(pref);
