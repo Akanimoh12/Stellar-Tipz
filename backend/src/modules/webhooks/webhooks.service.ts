@@ -2,8 +2,13 @@ import { prisma } from '../../db/prisma.js'
 import { logger } from '../../common/utils/logger.js'
 import { BadRequestError, NotFoundError } from '../../common/errors/AppError.js'
 import { assertOwnership } from '../../common/utils/ownership.js'
-import { generateWebhookSecret } from './webhooks.signing.js'
-import { assertSafeWebhookUrl } from './webhooks.url-safety.js'
+import type { Prisma } from '@prisma/client'
+import { createWebhookSigningHeaders, generateWebhookSecret } from './webhooks.signing.js'
+import { assertSafeWebhookUrl, safeWebhookFetch } from './webhooks.url-safety.js'
+import {
+  WEBHOOK_DELIVERY_TIMEOUT_MS,
+  scheduleWebhookDelivery,
+} from '../../jobs/webhookDelivery.js'
 import type {
   WebhookDeliveryResponse,
   WebhookDeliveryListResponse,
@@ -196,4 +201,121 @@ export async function getDelivery(ownerId: string, id: string): Promise<WebhookD
     createdAt: delivery.createdAt.toISOString(),
     updatedAt: delivery.updatedAt.toISOString(),
   }
+}
+
+export interface WebhookTestResult {
+  deliveryId: string
+  delivered: boolean
+  responseStatus: number | null
+  latencyMs: number
+  error?: string
+}
+
+/**
+ * POST /webhooks/:id/test — issue #1907.
+ * Sends a signed `ping` event right away (not via the queue) so integrators
+ * get the result in the response. Signing and SSRF checks are the same as
+ * for real events: createWebhookSigningHeaders + safeWebhookFetch, exactly
+ * as the delivery worker does.
+ */
+export async function sendTestPing(
+  ownerId: string,
+  id: string,
+  options: { fetchFn?: typeof fetch; now?: () => number } = {},
+): Promise<WebhookTestResult> {
+  const now = options.now ?? Date.now
+  const subscription = await prisma.webhookSubscription.findUnique({ where: { id } })
+  if (!subscription || subscription.deletedAt) {
+    throw new NotFoundError(`Webhook subscription ${id} not found`)
+  }
+  assertOwnership(subscription.ownerId, ownerId, 'You can only test your own webhook subscriptions')
+
+  const envelope = {
+    event: 'ping',
+    timestamp: new Date(now()).toISOString(),
+    data: { subscriptionId: subscription.id, message: 'Test ping from Stellar Tipz' },
+  }
+  const delivery = await prisma.webhookDelivery.create({
+    data: {
+      subscriptionId: subscription.id,
+      event: 'ping',
+      payload: envelope as Prisma.InputJsonValue,
+    },
+  })
+
+  const body = JSON.stringify(envelope)
+  const headers = {
+    'Content-Type': 'application/json',
+    'User-Agent': 'Stellar-Tipz-Webhook-Bot/1.0',
+    ...createWebhookSigningHeaders(subscription.secret, body, delivery.id),
+  }
+
+  const started = now()
+  let responseStatus: number | null = null
+  let error: string | undefined
+  try {
+    const response = await safeWebhookFetch(
+      subscription.url,
+      { method: 'POST', headers, body, signal: AbortSignal.timeout(WEBHOOK_DELIVERY_TIMEOUT_MS) },
+      { fetchFn: options.fetchFn },
+    )
+    responseStatus = response.status
+    await response.body?.cancel().catch(() => undefined)
+  } catch (err) {
+    error = err instanceof Error ? err.message : 'Webhook transport failure'
+  }
+  const latencyMs = now() - started
+  const delivered = responseStatus !== null && responseStatus >= 200 && responseStatus < 300
+
+  await prisma.webhookDelivery.update({
+    where: { id: delivery.id },
+    data: { status: delivered ? 'SUCCESS' : 'FAILED', responseCode: responseStatus, attempts: 1 },
+  })
+  logger.info({ ownerId, subscriptionId: id, deliveryId: delivery.id, responseStatus, latencyMs }, 'Webhook test ping sent')
+
+  return { deliveryId: delivery.id, delivered, responseStatus, latencyMs, ...(error ? { error } : {}) }
+}
+
+export interface WebhookReplayResult {
+  deliveryId: string
+  replayOf: string
+  status: 'PENDING'
+}
+
+/**
+ * POST /webhooks/deliveries/:id/replay — issue #1906.
+ * Creates a new PENDING delivery linked to the original (replayOfId) and
+ * enqueues it on the normal delivery queue, so it is signed, retried and
+ * recorded exactly like the original event.
+ */
+export async function replayDelivery(ownerId: string, id: string): Promise<WebhookReplayResult> {
+  const original = await prisma.webhookDelivery.findUnique({
+    where: { id },
+    include: { subscription: true },
+  })
+  if (!original || original.subscription.deletedAt) {
+    throw new NotFoundError(`Webhook delivery ${id} not found`)
+  }
+  assertOwnership(original.subscription.ownerId, ownerId, 'You can only replay your own webhook deliveries')
+  if (original.payload === null || original.payload === undefined) {
+    throw new BadRequestError('This delivery predates payload storage and cannot be replayed')
+  }
+
+  const replay = await prisma.webhookDelivery.create({
+    data: {
+      subscriptionId: original.subscriptionId,
+      event: original.event,
+      payload: original.payload as Prisma.InputJsonValue,
+      replayOfId: original.id,
+    },
+  })
+  await scheduleWebhookDelivery(
+    original.subscription.url,
+    original.payload,
+    { deliveryId: replay.id, subscriptionId: original.subscriptionId },
+    original.subscription.secret,
+  )
+  logger.info({ ownerId, deliveryId: replay.id, replayOf: original.id }, 'Webhook delivery replay queued')
+
+  return { deliveryId: replay.id, replayOf: original.id, status: 'PENDING' }
 }

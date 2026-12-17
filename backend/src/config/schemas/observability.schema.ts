@@ -11,6 +11,9 @@ export const observabilityEnvSchema = z.object({
   OTEL_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0.1),
   OTEL_PROPAGATION_HEADERS: z.string().default('traceparent,tracestate,x-request-id'),
 
+  // Alert threshold for tipz_reconciliation_mismatch_stroops (issue #1900). Default 100 XLM.
+  RECONCILIATION_MISMATCH_ALERT_STROOPS: z.coerce.number().int().nonnegative().default(1_000_000_000),
+
   // Prometheus metrics
   METRICS_PORT: z.coerce.number().int().min(0).max(65535).default(9464),
   METRICS_HOST: z.string().min(1).default('127.0.0.1'),

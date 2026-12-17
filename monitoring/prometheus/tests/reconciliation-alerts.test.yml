@@ -1,0 +1,35 @@
+# promtool test rules monitoring/prometheus/tests/reconciliation-alerts.test.yml
+rule_files:
+  - ../rules/reconciliation-alerts.yml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'tipz_reconciliation_mismatch_stroops{instance="api-1"}'
+        values: '0x5 2000000000x10'
+      - series: 'tipz_reconciliation_mismatch_threshold_stroops{instance="api-1"}'
+        values: '1000000000x15'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: ReconciliationMismatchAboveThreshold
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: ReconciliationMismatchAboveThreshold
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: reconciliation
+            exp_annotations:
+              summary: On-chain vs DB financial mismatch is above threshold
+              description: "Latest daily reconciliation differs by 2e+09 stroops, above the configured threshold."
+              runbook_url: https://github.com/Akanimoh12/Stellar-Tipz/blob/main/docs/runbooks/financial-reconciliation.md#mismatch-above-threshold-alert
+  - interval: 1m
+    input_series:
+      - series: 'tipz_reconciliation_mismatch_stroops{instance="api-1"}'
+        values: '500x15'
+      - series: 'tipz_reconciliation_mismatch_threshold_stroops{instance="api-1"}'
+        values: '1000000000x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: ReconciliationMismatchAboveThreshold
+        exp_alerts: []
