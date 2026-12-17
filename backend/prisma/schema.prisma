@@ -294,6 +294,7 @@ model Withdrawal {
   txHash        String?
   createdAt     DateTime         @default(now())
   updatedAt     DateTime         @updatedAt
+  statusEvents  WithdrawalStatusEvent[]
 
   @@index([userId])
 }
@@ -333,3 +334,16 @@ model AnalyticsDaily {
   @@index([date])
 }
 
+
+/// Append-only log of withdrawal status transitions, backing the status timeline.
+model WithdrawalStatusEvent {
+  id           String           @id @default(cuid())
+  withdrawalId String
+  withdrawal   Withdrawal       @relation(fields: [withdrawalId], references: [id], onDelete: Cascade)
+  status       WithdrawalStatus
+  txHash       String?
+  note         String?
+  createdAt    DateTime         @default(now())
+
+  @@index([withdrawalId, createdAt])
+}

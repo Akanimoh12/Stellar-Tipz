@@ -12,6 +12,7 @@ const prisma = new PrismaClient();
  */
 export async function resetDb(): Promise<void> {
   await prisma.$transaction([
+    prisma.withdrawalStatusEvent.deleteMany(),
     prisma.withdrawal.deleteMany(),
     prisma.creditScoreHistory.deleteMany(),
     prisma.creditScore.deleteMany(),
