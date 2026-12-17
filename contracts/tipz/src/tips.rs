@@ -88,6 +88,7 @@ fn store_tip_with_id(
         amount,
         message,
         timestamp: env.ledger().timestamp(),
+        ledger: env.ledger().sequence(),
         is_anonymous,
         is_encrypted,
         pseudonym,

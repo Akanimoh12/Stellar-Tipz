@@ -359,6 +359,8 @@ pub struct Tip {
     pub message: String,
     /// Ledger timestamp at the time the tip was sent
     pub timestamp: u64,
+    /// Ledger sequence at the time the tip was sent
+    pub ledger: u32,
     /// Whether this tip is anonymous
     pub is_anonymous: bool,
     /// Whether the message is encrypted so only the recipient can read it
@@ -611,6 +613,8 @@ pub struct Goal {
     pub deadline: u64,
     /// Whether the goal is currently active
     pub active: bool,
+    /// Whether the goal has already been completed
+    pub completed: bool,
     /// Timestamp when goal was created
     pub created_at: u64,
     /// Timestamp when goal was reached (None = not reached yet)
@@ -719,4 +723,6 @@ pub struct RefundConfig {
     pub non_refundable_fee_bps: u32,
     /// Time window in seconds for pending refund requests before auto-expiry (default 30 days = 2592000)
     pub request_ttl_ledgers: u32,
+    /// Maximum ledger age of a tip for which a refund may be requested
+    pub refund_window_ledgers: u32,
 }

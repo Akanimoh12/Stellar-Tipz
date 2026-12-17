@@ -111,6 +111,28 @@ pub fn emit_refund_expired(env: &Env, tip_id: u32, tipper: &Address) {
     );
 }
 
+/// Topics : `("refund", "config")`
+/// Data   : `(admin, request_window_secs, response_window_secs, non_refundable_fee_bps, refund_window_ledgers)`
+pub fn emit_refund_config_updated(
+    env: &Env,
+    admin: &Address,
+    request_window_secs: u64,
+    response_window_secs: u64,
+    non_refundable_fee_bps: u32,
+    refund_window_ledgers: u32,
+) {
+    env.events().publish(
+        (Symbol::new(env, "refund"), symbol_short!("config")),
+        (
+            admin.clone(),
+            request_window_secs,
+            response_window_secs,
+            non_refundable_fee_bps,
+            refund_window_ledgers,
+        ),
+    );
+}
+
 /// Topics : `("subscription", "failed")`
 /// Data   : `(1, subscriber: Address, creator: Address)`
 pub fn emit_subscription_charge_failed(env: &Env, subscriber: &Address, creator: &Address) {
