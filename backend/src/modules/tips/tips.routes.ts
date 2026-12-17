@@ -10,9 +10,14 @@ export const tipsRouter = Router();
 tipsRouter.get('/', deprecatedOffsetPagination, tipsController.getTips);
 tipsRouter.post('/', tipsController.record);
 tipsRouter.post('/prepare', tipsController.prepare);
+tipsRouter.get('/by-tx/:hash', tipsController.getByTxHash);
 tipsRouter.get('/:id', tipsController.getById);
 tipsRouter.get('/:txHash/receipt', requireAuth, tipsController.getReceipt);
 tipsRouter.patch('/:txHash/confirm', tipsController.confirm);
+
+/** Mounted under `${API_BASE_PATH}/creators` - creator-scoped tip views. */
+export const creatorTipsRouter = Router();
+creatorTipsRouter.get('/:id/top-supporters', tipsController.getTopSupporters);
 
 /** Mounted under `${API_BASE_PATH}/profiles` — tips received by a profile. */
 export const profileTipsRouter = Router();
@@ -102,6 +107,39 @@ const tipResponseSchema = {
 };
 
 mergeOpenApiPaths({
+  [`${base}/by-tx/{hash}`]: {
+    get: {
+      tags: ['Tips'],
+      summary: 'Get a tip by transaction hash',
+      description:
+        'Public lookup for the receipt page. Returns `{ indexed: true, status, tip }`; a pending transaction reports `status: PENDING`. The sender is blank for anonymous tips.',
+      parameters: [
+        { name: 'hash', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{64}$' } },
+      ],
+      responses: {
+        '200': { description: 'Tip found' },
+        '400': { description: 'Malformed transaction hash' },
+        '404': { description: 'Unknown or not yet indexed; `error.details.indexed` is false' },
+      },
+    },
+  },
+  [`${env.API_BASE_PATH}/creators/{id}/top-supporters`]: {
+    get: {
+      tags: ['Tips'],
+      summary: 'Top supporters of a creator',
+      description: 'Ranked by confirmed tip volume. Anonymous tippers are masked. Cached for 5 minutes.',
+      parameters: [
+        { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+        { name: 'period', in: 'query', required: false, schema: { type: 'string', enum: ['WEEKLY', 'MONTHLY', 'ALL_TIME'], default: 'ALL_TIME' } },
+        { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 10 } },
+      ],
+      responses: {
+        '200': { description: 'Ranked supporters' },
+        '400': { description: 'Validation error' },
+        '404': { description: 'Creator not found' },
+      },
+    },
+  },
   [`${base}`]: {
     get: {
       tags: ['Tips'],

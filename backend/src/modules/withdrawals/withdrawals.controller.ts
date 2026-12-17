@@ -5,6 +5,20 @@ import {
   submitWithdrawalSchema,
 } from './withdrawals.schema.js';
 import * as withdrawalsService from './withdrawals.service.js';
+import { getWithdrawalTimeline } from './withdrawals.timeline.js';
+import { z } from 'zod';
+
+const withdrawalIdParamSchema = z.object({ id: z.string().min(1) });
+
+/** GET /withdrawals/:id/timeline: every status transition, in order (#1899). */
+export async function getTimeline(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const { id } = withdrawalIdParamSchema.parse(req.params);
+    res.status(200).json({ data: await getWithdrawalTimeline(id, req.user!.id) });
+  } catch (err) {
+    next(err);
+  }
+}
 
 /** GET /withdrawals/me: withdrawal history for the authenticated user. */
 export async function getMyWithdrawals(
