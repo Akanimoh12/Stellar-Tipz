@@ -1,4 +1,5 @@
 import { prisma } from '../../db/prisma.js';
+import { findSimilarCreators, isFuzzyCandidate } from './search.fuzzy.js';
 import type { SearchCreatorsResponse } from './search.types.js';
 
 /**
@@ -38,6 +39,21 @@ export async function searchCreators(
     }),
     prisma.user.count({ where }),
   ]);
+
+  // Exact/substring matches win. If a typo returned nothing, fall back to
+  // trigram similarity so `akanmoh` still finds `akanimoh`.
+  if (rows.length === 0 && total === 0 && isFuzzyCandidate(query)) {
+    const fuzzy = await findSimilarCreators(query, limit, offset);
+    return {
+      data: fuzzy.data,
+      pagination: {
+        limit,
+        offset,
+        total: fuzzy.total,
+        hasMore: offset + fuzzy.data.length < fuzzy.total,
+      },
+    };
+  }
 
   return {
     data: rows,
