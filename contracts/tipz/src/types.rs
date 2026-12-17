@@ -19,7 +19,7 @@ pub const MAX_BATCH_TIP_SIZE: u32 = 5;
 pub const MAX_USERNAME_LENGTH: u32 = 32;
 
 /// Maximum display name length in characters.
-pub const MAX_DISPLAY_NAME_LENGTH: u32 = 64;
+pub const MAX_DISPLAY_NAME_LENGTH: u32 = 50;
 
 /// Maximum bio length in characters.
 pub const MAX_BIO_LENGTH: u32 = 280;
@@ -206,7 +206,7 @@ pub struct Profile {
     pub owner: Address,
     /// Unique username (lowercase, alphanumeric + underscore, 3-32 chars)
     pub username: String,
-    /// Display name (1-64 chars)
+    /// Display name (1-50 bytes)
     pub display_name: String,
     /// Short bio (0-500 chars)
     pub bio: String,

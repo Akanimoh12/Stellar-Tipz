@@ -137,10 +137,18 @@ export const validateUsername = (username: string): ValidationResult => {
 };
 
 export const validateDisplayName = (name: string): ValidationResult => {
-  const trimmed = name.trim();
+  if (name.length === 0 || name !== name.trim() || name.trim().length === 0) {
+    return {
+      valid: false,
+      error: "Display name must be 1-50 characters and cannot start or end with spaces.",
+    };
+  }
 
-  if (trimmed.length === 0 || trimmed.length > 64) {
-    return { valid: false, error: "Display name must be 1-64 characters." };
+  if (new TextEncoder().encode(name).length > 50) {
+    return {
+      valid: false,
+      error: "Display name must be 1-50 characters and cannot start or end with spaces.",
+    };
   }
 
   return { valid: true };

@@ -96,9 +96,9 @@ fn test_full_happy_path() {
 
     let message = String::from_str(&env, "Great work!");
 
-    client.send_tip(&tipper, &alice, &amount_alice, &message, &false, &false);
-    client.send_tip(&tipper, &bob, &amount_bob, &message, &false, &false);
-    client.send_tip(&tipper, &charlie, &amount_charlie, &message, &false, &false);
+    client.send_tip(&tipper, &alice, &amount_alice, &message, &false, &false, &None, &None);
+    client.send_tip(&tipper, &bob, &amount_bob, &message, &false, &false, &None, &None);
+    client.send_tip(&tipper, &charlie, &amount_charlie, &message, &false, &false, &None, &None);
 
     // ──────────────────────────────────────────────────────────────────────────
     // Step 3: Verify balances match tip amounts

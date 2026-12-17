@@ -25,9 +25,11 @@ describe('validation helpers', () => {
   });
 
   it('validates display names with trimming rules', () => {
-    expect(validateDisplayName('  Alice Smith  ').valid).toBe(true);
+    expect(validateDisplayName('Alice Smith').valid).toBe(true);
+    expect(validateDisplayName('  Alice Smith  ').valid).toBe(false);
     expect(validateDisplayName('   ').valid).toBe(false);
-    expect(validateDisplayName('A'.repeat(65)).valid).toBe(false);
+    expect(validateDisplayName('A'.repeat(50)).valid).toBe(true);
+    expect(validateDisplayName('A'.repeat(51)).valid).toBe(false);
   });
 
   it('validates bio boundaries', () => {

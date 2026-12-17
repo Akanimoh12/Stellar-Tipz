@@ -87,7 +87,7 @@ pub fn emergency_withdraw_tips(
 ) -> Result<(), ContractError> {
     caller.require_auth();
 
-    if !storage::is_paused(env) {
+    if !storage::is_paused(env, crate::types::PauseFlag::All) {
         return Err(ContractError::ContractNotPaused);
     }
 
@@ -96,7 +96,7 @@ pub fn emergency_withdraw_tips(
     let threshold = paused_at.saturating_add(crate::admin::EMERGENCY_WITHDRAWAL_DELAY_SECS);
 
     if now < threshold {
-        return Err(ContractError::EmergencyNotAllowed);
+        return Err(ContractError::EmergencyWithdrawalNotAllowed);
     }
 
     if !storage::has_profile(env, caller) {

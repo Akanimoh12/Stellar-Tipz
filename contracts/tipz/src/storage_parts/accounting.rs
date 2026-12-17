@@ -90,7 +90,7 @@ pub fn add_to_fees(env: &Env, fee: i128) -> Result<(), ContractError> {
 pub const DEFAULT_REFUND_REQUEST_WINDOW_SECS: u64 = 86400; // 24 hours
 pub const DEFAULT_REFUND_RESPONSE_WINDOW_SECS: u64 = 172800; // 48 hours
 pub const DEFAULT_NON_REFUNDABLE_FEE_BPS: u32 = 200; // 2%
-pub const DEFAULT_REFUND_WINDOW_LEDGERS: u32 = 12096;
+pub const DEFAULT_REFUND_WINDOW_LEDGERS: u32 = super::ttl::REFUND_WINDOW_LEDGERS;
 
 /// Get refund configuration
 pub fn get_refund_config(env: &Env) -> crate::types::RefundConfig {
@@ -101,7 +101,7 @@ pub fn get_refund_config(env: &Env) -> crate::types::RefundConfig {
             request_window_secs: DEFAULT_REFUND_REQUEST_WINDOW_SECS,
             response_window_secs: DEFAULT_REFUND_RESPONSE_WINDOW_SECS,
             non_refundable_fee_bps: DEFAULT_NON_REFUNDABLE_FEE_BPS,
-            request_ttl_ledgers: 518400,
+            request_ttl_ledgers: super::ttl::REFUND_REQUEST_TTL_LEDGERS,
             refund_window_ledgers: DEFAULT_REFUND_WINDOW_LEDGERS,
         })
 }

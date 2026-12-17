@@ -268,14 +268,14 @@ pub fn withdraw_token(
     // Set reentrancy guard before external token calls
     storage::set_reentrancy_guard(env, true);
     // Transfer net amount to creator
-    token_client.transfer(&contract_address, caller, &net)?;
+    token_client.transfer(&contract_address, caller, &net);
     // Clear reentrancy guard after first transfer
     storage::set_reentrancy_guard(env, false);
 
     // Transfer fee to collector (if fee > 0)
     if fee > 0 {
         storage::set_reentrancy_guard(env, true);
-        token_client.transfer(&contract_address, &fee_collector, &fee)?;
+        token_client.transfer(&contract_address, &fee_collector, &fee);
         // Clear reentrancy guard after second transfer
         storage::set_reentrancy_guard(env, false);
     }

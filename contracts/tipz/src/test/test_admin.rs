@@ -72,6 +72,7 @@ fn insert_profile(ctx: &TestCtx, owner: &Address) {
         balance: 0,
         registered_at: now,
         updated_at: now,
+        last_active_at: now,
         verification: crate::types::VerificationStatus::default(),
         domain: String::from_str(&ctx.env, ""),
         domain_verified: false,

@@ -55,7 +55,7 @@ fn test_integer_overflow_protection() {
         &-1i128,
         &String::from_str(&env, "msg"),
         &false,
-        &false,
+        &false, &None, &None,
     );
     assert_eq!(result, Err(Ok(ContractError::TipBelowMinimum)));
 
@@ -81,7 +81,7 @@ fn test_state_consistency() {
         &tip_amount,
         &String::from_str(&env, "msg1"),
         &false,
-        &false,
+        &false, &None, &None,
     );
     client.send_tip(
         &tipper,
@@ -89,7 +89,7 @@ fn test_state_consistency() {
         &tip_amount,
         &String::from_str(&env, "msg2"),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     let stats = client.get_stats();
@@ -135,7 +135,7 @@ fn test_storage_bounds() {
             &1_000_000_i128,
             &String::from_str(&env, "msg"),
             &false,
-            &false,
+            &false, &None, &None,
         );
     }
 

@@ -71,6 +71,7 @@ fn setup_env() -> (
         balance: 0,
         registered_at: now,
         updated_at: now,
+        last_active_at: now,
         verification: crate::types::VerificationStatus::default(),
         domain: String::from_str(&env, ""),
         domain_verified: false,
@@ -100,7 +101,7 @@ fn test_send_tip_success() {
     let message = String::from_str(&env, "Great work!");
     let amount: i128 = 10_000_000; // 1 XLM
 
-    client.send_tip(&tipper, &creator, &amount, &message, &false, &false);
+    client.send_tip(&tipper, &creator, &amount, &message, &false, &false, &None, &None);
 
     // Verify XLM was transferred from tipper to the contract
     assert_eq!(token_client.balance(&tipper), tipper_before - amount);
@@ -151,7 +152,7 @@ fn test_send_tip_updates_credit_score() {
     let amount: i128 = 500_000_000;
     let message = String::from_str(&env, "great content");
 
-    client.send_tip(&tipper, &creator, &amount, &message, &false, &false);
+    client.send_tip(&tipper, &creator, &amount, &message, &false, &false, &None, &None);
 
     // calculate_credit_score recalculates and persists the score
     let score = client.calculate_credit_score(&creator);
@@ -193,6 +194,7 @@ fn test_send_tip_self() {
         balance: 0,
         registered_at: now,
         updated_at: now,
+        last_active_at: now,
         verification: crate::types::VerificationStatus::default(),
         domain: String::from_str(&env, ""),
         domain_verified: false,
@@ -206,7 +208,7 @@ fn test_send_tip_self() {
     });
 
     let message = String::from_str(&env, "Self tip");
-    let result = client.try_send_tip(&self_tipper, &self_tipper, &10_000_000, &message, &false, &false);
+    let result = client.try_send_tip(&self_tipper, &self_tipper, &10_000_000, &message, &false, &false, &None, &None);
     assert_eq!(result, Err(Ok(ContractError::CannotTipSelf)));
 }
 
@@ -217,7 +219,7 @@ fn test_send_tip_unregistered_creator() {
     let unregistered = Address::generate(&env);
     let message = String::from_str(&env, "Hello");
 
-    let result = client.try_send_tip(&tipper, &unregistered, &10_000_000, &message, &false, &false);
+    let result = client.try_send_tip(&tipper, &unregistered, &10_000_000, &message, &false, &false, &None, &None);
     assert_eq!(result, Err(Ok(ContractError::NotRegistered)));
 }
 
@@ -226,7 +228,7 @@ fn test_send_tip_zero_amount() {
     let (env, client, _contract_id, tipper, creator, _sac) = setup_env();
 
     let message = String::from_str(&env, "Zero tip");
-    let result = client.try_send_tip(&tipper, &creator, &0, &message, &false, &false);
+    let result = client.try_send_tip(&tipper, &creator, &0, &message, &false, &false, &None, &None);
     assert_eq!(result, Err(Ok(ContractError::TipBelowMinimum)));
 }
 
@@ -235,7 +237,7 @@ fn test_send_tip_invalid_amount_negative() {
     let (env, client, _contract_id, tipper, creator, _sac) = setup_env();
 
     let message = String::from_str(&env, "Negative tip");
-    let result = client.try_send_tip(&tipper, &creator, &-1, &message, &false, &false);
+    let result = client.try_send_tip(&tipper, &creator, &-1, &message, &false, &false, &None, &None);
     assert_eq!(result, Err(Ok(ContractError::TipBelowMinimum)));
 }
 
@@ -248,7 +250,7 @@ fn test_send_tip_message_too_long() {
         &env,
         "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
     );
-    let result = client.try_send_tip(&tipper, &creator, &10_000_000, &long_msg, &false, &false);
+    let result = client.try_send_tip(&tipper, &creator, &10_000_000, &long_msg, &false, &false, &None, &None);
     assert_eq!(result, Err(Ok(ContractError::MessageTooLong)));
 }
 
@@ -258,7 +260,7 @@ fn test_send_tip_insufficient_xlm() {
 
     let broke = Address::generate(&env);
     let message = String::from_str(&env, "no funds");
-    let result = client.try_send_tip(&broke, &creator, &10_000_000, &message, &false, &false);
+    let result = client.try_send_tip(&broke, &creator, &10_000_000, &message, &false, &false, &None, &None);
     assert_eq!(result, Err(Ok(ContractError::InsufficientBalance)));
 }
 
@@ -270,9 +272,9 @@ fn test_send_tip_multiple() {
     let amount: i128 = 5_000_000;
 
     // Send 3 tips
-    client.send_tip(&tipper, &creator, &amount, &message, &false, &false);
-    client.send_tip(&tipper, &creator, &amount, &message, &false, &false);
-    client.send_tip(&tipper, &creator, &amount, &message, &false, &false);
+    client.send_tip(&tipper, &creator, &amount, &message, &false, &false, &None, &None);
+    client.send_tip(&tipper, &creator, &amount, &message, &false, &false, &None, &None);
+    client.send_tip(&tipper, &creator, &amount, &message, &false, &false, &None, &None);
 
     // Verify accumulated balance and counts
     env.as_contract(&contract_id, || {
@@ -331,6 +333,7 @@ fn test_send_tip_updates_leaderboard() {
         balance: 0,
         registered_at: now,
         updated_at: now,
+        last_active_at: now,
         verification: crate::types::VerificationStatus::default(),
         domain: String::from_str(&env, ""),
         domain_verified: false,
@@ -346,8 +349,8 @@ fn test_send_tip_updates_leaderboard() {
     let message = String::from_str(&env, "tip");
 
     // creator1 receives 20 XLM, creator2 receives 10 XLM
-    client.send_tip(&tipper, &creator, &200_000_000, &message, &false, &false);
-    client.send_tip(&tipper, &creator2, &100_000_000, &message, &false, &false);
+    client.send_tip(&tipper, &creator, &200_000_000, &message, &false, &false, &None, &None);
+    client.send_tip(&tipper, &creator2, &100_000_000, &message, &false, &false, &None, &None);
 
     // Verify leaderboard data — total_tips_received correctly reflects
     // each creator's rank. The full leaderboard sort/query is in issue #17.
@@ -382,7 +385,7 @@ fn test_send_tip_updates_leaderboard_once() {
     let message = String::from_str(&env, "tip");
     let amount: i128 = 100_000_000;
 
-    client.send_tip(&tipper, &creator, &amount, &message, &false, &false);
+    client.send_tip(&tipper, &creator, &amount, &message, &false, &false, &None, &None);
 
     env.as_contract(&contract_id, || {
         let entries = crate::leaderboard::get_leaderboard(&env, crate::types::LeaderboardPeriod::AllTime, 0);
@@ -408,7 +411,7 @@ fn test_send_tip_empty_message_allowed() {
     let message = String::from_str(&env, "");
     let amount: i128 = 10_000_000;
 
-    client.send_tip(&tipper, &creator, &amount, &message, &false, &false);
+    client.send_tip(&tipper, &creator, &amount, &message, &false, &false, &None, &None);
 
     env.as_contract(&contract_id, || {
         let profile: Profile = env
@@ -429,7 +432,7 @@ fn test_send_tip_contract_sac_holds_transferred_xlm() {
     let amount: i128 = 10_000_000;
     let message = String::from_str(&env, "custody");
 
-    client.send_tip(&tipper, &creator, &amount, &message, &false, &false);
+    client.send_tip(&tipper, &creator, &amount, &message, &false, &false, &None, &None);
 
     let after = token_client.balance(&contract_id);
     assert_eq!(after - before, amount);
@@ -473,9 +476,9 @@ fn test_get_tips_by_tipper_returns_correct_tips() {
     let msg2 = String::from_str(&env, "tip 2");
     let msg3 = String::from_str(&env, "tip 3");
 
-    client.send_tip(&tipper, &creator, &10_000_000, &msg1, &false, &false);
-    client.send_tip(&tipper, &creator, &20_000_000, &msg2, &false, &false);
-    client.send_tip(&tipper, &creator, &30_000_000, &msg3, &false, &false);
+    client.send_tip(&tipper, &creator, &10_000_000, &msg1, &false, &false, &None, &None);
+    client.send_tip(&tipper, &creator, &20_000_000, &msg2, &false, &false, &None, &None);
+    client.send_tip(&tipper, &creator, &30_000_000, &msg3, &false, &false, &None, &None);
 
     let tips = client.get_tips_by_tipper(&tipper, &10);
     assert_eq!(tips.len(), 3);
@@ -491,9 +494,9 @@ fn test_get_tips_by_tipper_respects_limit() {
     let (env, client, _contract_id, tipper, creator, _sac) = setup_env();
 
     let msg = String::from_str(&env, "tip");
-    client.send_tip(&tipper, &creator, &10_000_000, &msg, &false, &false);
-    client.send_tip(&tipper, &creator, &20_000_000, &msg, &false, &false);
-    client.send_tip(&tipper, &creator, &30_000_000, &msg, &false, &false);
+    client.send_tip(&tipper, &creator, &10_000_000, &msg, &false, &false, &None, &None);
+    client.send_tip(&tipper, &creator, &20_000_000, &msg, &false, &false, &None, &None);
+    client.send_tip(&tipper, &creator, &30_000_000, &msg, &false, &false, &None, &None);
 
     let tips = client.get_tips_by_tipper(&tipper, &2);
     assert_eq!(tips.len(), 2);
@@ -518,10 +521,10 @@ fn test_get_tipper_tip_count() {
     assert_eq!(client.get_tipper_tip_count(&tipper), 0);
 
     let msg = String::from_str(&env, "tip");
-    client.send_tip(&tipper, &creator, &10_000_000, &msg, &false, &false);
+    client.send_tip(&tipper, &creator, &10_000_000, &msg, &false, &false, &None, &None);
     assert_eq!(client.get_tipper_tip_count(&tipper), 1);
 
-    client.send_tip(&tipper, &creator, &20_000_000, &msg, &false, &false);
+    client.send_tip(&tipper, &creator, &20_000_000, &msg, &false, &false, &None, &None);
     assert_eq!(client.get_tipper_tip_count(&tipper), 2);
 }
 
@@ -535,9 +538,9 @@ fn test_get_tips_by_tipper_isolates_tippers() {
     asset.mint(&tipper2, &100_000_000_000);
 
     let msg = String::from_str(&env, "tip");
-    client.send_tip(&tipper, &creator, &10_000_000, &msg, &false, &false);
-    client.send_tip(&tipper2, &creator, &20_000_000, &msg, &false, &false);
-    client.send_tip(&tipper, &creator, &30_000_000, &msg, &false, &false);
+    client.send_tip(&tipper, &creator, &10_000_000, &msg, &false, &false, &None, &None);
+    client.send_tip(&tipper2, &creator, &20_000_000, &msg, &false, &false, &None, &None);
+    client.send_tip(&tipper, &creator, &30_000_000, &msg, &false, &false, &None, &None);
 
     let tips1 = client.get_tips_by_tipper(&tipper, &10);
     assert_eq!(tips1.len(), 2);
@@ -556,9 +559,9 @@ fn test_get_recent_tips_returns_newest_first() {
     let (env, client, _contract_id, tipper, creator, _sac) = setup_env();
 
     let msg = String::from_str(&env, "tip");
-    client.send_tip(&tipper, &creator, &10_000_000, &msg, &false, &false);
-    client.send_tip(&tipper, &creator, &20_000_000, &msg, &false, &false);
-    client.send_tip(&tipper, &creator, &30_000_000, &msg, &false, &false);
+    client.send_tip(&tipper, &creator, &10_000_000, &msg, &false, &false, &None, &None);
+    client.send_tip(&tipper, &creator, &20_000_000, &msg, &false, &false, &None, &None);
+    client.send_tip(&tipper, &creator, &30_000_000, &msg, &false, &false, &None, &None);
 
     let tips = client.get_recent_tips(&creator, &10, &0);
     assert_eq!(tips.len(), 3);
@@ -572,10 +575,10 @@ fn test_get_recent_tips_offset_skips_newest() {
     let (env, client, _contract_id, tipper, creator, _sac) = setup_env();
 
     let msg = String::from_str(&env, "tip");
-    client.send_tip(&tipper, &creator, &10_000_000, &msg, &false, &false);
-    client.send_tip(&tipper, &creator, &20_000_000, &msg, &false, &false);
-    client.send_tip(&tipper, &creator, &30_000_000, &msg, &false, &false);
-    client.send_tip(&tipper, &creator, &40_000_000, &msg, &false, &false);
+    client.send_tip(&tipper, &creator, &10_000_000, &msg, &false, &false, &None, &None);
+    client.send_tip(&tipper, &creator, &20_000_000, &msg, &false, &false, &None, &None);
+    client.send_tip(&tipper, &creator, &30_000_000, &msg, &false, &false, &None, &None);
+    client.send_tip(&tipper, &creator, &40_000_000, &msg, &false, &false, &None, &None);
 
     // Skip the 2 newest, get next 2
     let tips = client.get_recent_tips(&creator, &2, &2);
@@ -590,9 +593,9 @@ fn test_get_recent_tips_limit_capped_at_50() {
 
     let msg = String::from_str(&env, "tip");
     // Send 3 tips but request 100 — should return all 3 (capped internally)
-    client.send_tip(&tipper, &creator, &10_000_000, &msg, &false, &false);
-    client.send_tip(&tipper, &creator, &20_000_000, &msg, &false, &false);
-    client.send_tip(&tipper, &creator, &30_000_000, &msg, &false, &false);
+    client.send_tip(&tipper, &creator, &10_000_000, &msg, &false, &false, &None, &None);
+    client.send_tip(&tipper, &creator, &20_000_000, &msg, &false, &false, &None, &None);
+    client.send_tip(&tipper, &creator, &30_000_000, &msg, &false, &false, &None, &None);
 
     let tips = client.get_recent_tips(&creator, &100, &0);
     assert_eq!(tips.len(), 3);
@@ -603,7 +606,7 @@ fn test_get_recent_tips_offset_beyond_count_returns_empty() {
     let (env, client, _contract_id, tipper, creator, _sac) = setup_env();
 
     let msg = String::from_str(&env, "tip");
-    client.send_tip(&tipper, &creator, &10_000_000, &msg, &false, &false);
+    client.send_tip(&tipper, &creator, &10_000_000, &msg, &false, &false, &None, &None);
 
     let tips = client.get_recent_tips(&creator, &10, &100);
     assert_eq!(tips.len(), 0);
@@ -624,10 +627,10 @@ fn test_get_creator_tip_count() {
     assert_eq!(client.get_creator_tip_count(&creator), 0);
 
     let msg = String::from_str(&env, "tip");
-    client.send_tip(&tipper, &creator, &10_000_000, &msg, &false, &false);
+    client.send_tip(&tipper, &creator, &10_000_000, &msg, &false, &false, &None, &None);
     assert_eq!(client.get_creator_tip_count(&creator), 1);
 
-    client.send_tip(&tipper, &creator, &20_000_000, &msg, &false, &false);
+    client.send_tip(&tipper, &creator, &20_000_000, &msg, &false, &false, &None, &None);
     assert_eq!(client.get_creator_tip_count(&creator), 2);
 }
 
@@ -638,7 +641,7 @@ fn test_get_recent_tips_pagination_full_walk() {
     let msg = String::from_str(&env, "tip");
     // Send 5 tips
     for i in 1..=5 {
-        client.send_tip(&tipper, &creator, &(i * 10_000_000), &msg, &false, &false);
+        client.send_tip(&tipper, &creator, &(i * 10_000_000), &msg, &false, &false, &None, &None);
     }
 
     // Page 1: offset 0, limit 2 → tips 5, 4
@@ -673,7 +676,7 @@ fn test_self_tip_excluded_from_leaderboard() {
     let msg = String::from_str(&env, "self tip");
 
     // Register creator with a different address, then tip from creator to self
-    let result = client.try_send_tip(&creator, &creator, &10_000_000, &msg, &false, &false);
+    let result = client.try_send_tip(&creator, &creator, &10_000_000, &msg, &false, &false, &None, &None);
     assert_eq!(result, Err(Ok(ContractError::CannotTipSelf)));
 }
 
@@ -685,16 +688,16 @@ fn test_concentration_cap_limits_leaderboard_credit() {
     let msg = String::from_str(&env, "tip");
 
     // First tip: 10M (100% from this sender, gets full leaderboard credit)
-    client.send_tip(&tipper, &creator, &10_000_000, &msg, &false, &false);
+    client.send_tip(&tipper, &creator, &10_000_000, &msg, &false, &false, &None, &None);
 
     // Second tip from a different sender: 10M (50/50 split, both under cap)
     let tipper2 = Address::generate(&env);
     token_client.mint(&tipper2, &1_000_000_000);
-    client.send_tip(&tipper2, &creator, &10_000_000, &msg, &false, &false);
+    client.send_tip(&tipper2, &creator, &10_000_000, &msg, &false, &false, &None, &None);
 
     // Third tip from tipper again: 80M (now tipper has 90M of 100M total = 90%)
     // With 50% cap, only the portion up to 50M counts (already at 10M, so 40M more max)
-    client.send_tip(&tipper, &creator, &80_000_000, &msg, &false, &false);
+    client.send_tip(&tipper, &creator, &80_000_000, &msg, &false, &false, &None, &None);
 
     // Verify the profile total includes all tips
     let profile = client.get_profile(&creator);
@@ -711,7 +714,7 @@ fn test_multiple_senders_under_concentration_cap() {
     for _ in 0..5 {
         let tipper = Address::generate(&env);
         token_client.mint(&tipper, &100_000_000);
-        client.send_tip(&tipper, &creator, &10_000_000, &msg, &false, &false);
+        client.send_tip(&tipper, &creator, &10_000_000, &msg, &false, &false, &None, &None);
     }
 
     let profile = client.get_profile(&creator);
@@ -731,7 +734,7 @@ fn test_batch_tip_single_recipient() {
     let mut recipients = soroban_sdk::Vec::new(&env);
     recipients.push_back((creator.clone(), 10_000_000));
 
-    let count = client.batch_tip(&tipper, &recipients, &msg).unwrap();
+    let count = client.batch_tip(&tipper, &recipients, &msg);
     assert_eq!(count, 1);
 
     let profile = client.get_profile(&creator);
@@ -751,12 +754,19 @@ fn test_batch_tip_max_recipients() {
     let mut creators = soroban_sdk::Vec::new(&env);
 
     // Register 5 creators and add to batch
-    for _ in 0..5 {
+    for i in 0..5 {
         let creator = Address::generate(&env);
+        let username = match i {
+            0 => "user0",
+            1 => "user1",
+            2 => "user2",
+            3 => "user3",
+            _ => "user4",
+        };
         client.register_profile(
             &creator,
-            &String::from_str(&env, "usr"),
-            &String::from_str(&env, "usr"),
+            &String::from_str(&env, username),
+            &String::from_str(&env, username),
             &String::from_str(&env, ""),
             &String::from_str(&env, ""),
             &String::from_str(&env, ""),
@@ -765,7 +775,7 @@ fn test_batch_tip_max_recipients() {
         recipients.push_back((creator, 10_000_000));
     }
 
-    let count = client.batch_tip(&tipper, &recipients, &msg).unwrap();
+    let count = client.batch_tip(&tipper, &recipients, &msg);
     assert_eq!(count, 5);
 
     // Verify all creators received tips
@@ -787,12 +797,20 @@ fn test_batch_tip_over_max_reverts() {
     let mut recipients = soroban_sdk::Vec::new(&env);
 
     // Try to register 6 creators (exceeds max 5)
-    for _ in 0..6 {
+    for i in 0..6 {
         let creator = Address::generate(&env);
+        let username = match i {
+            0 => "user0",
+            1 => "user1",
+            2 => "user2",
+            3 => "user3",
+            4 => "user4",
+            _ => "user5",
+        };
         client.register_profile(
             &creator,
-            &String::from_str(&env, "usr"),
-            &String::from_str(&env, "usr"),
+            &String::from_str(&env, username),
+            &String::from_str(&env, username),
             &String::from_str(&env, ""),
             &String::from_str(&env, ""),
             &String::from_str(&env, ""),
@@ -855,7 +873,7 @@ fn test_batch_tip_duplicate_recipient() {
     recipients.push_back((creator.clone(), 10_000_000));
     recipients.push_back((creator.clone(), 20_000_000));
 
-    let count = client.batch_tip(&tipper, &recipients, &msg).unwrap();
+    let count = client.batch_tip(&tipper, &recipients, &msg);
     assert_eq!(count, 2);
 
     let profile = client.get_profile(&creator);
@@ -896,7 +914,7 @@ fn test_batch_tip_emits_individual_events() {
     recipients.push_back((creator1.clone(), 10_000_000));
     recipients.push_back((creator2.clone(), 20_000_000));
 
-    client.batch_tip(&tipper, &recipients, &msg).unwrap();
+    client.batch_tip(&tipper, &recipients, &msg);
 
     // Verify events were emitted by checking tip records exist
     let tips1 = client.get_creator_tip_count(&creator1);

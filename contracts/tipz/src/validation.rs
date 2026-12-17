@@ -102,25 +102,29 @@ pub fn is_reserved_username(username: &String) -> Result<(), ContractError> {
     Ok(())
 }
 
-/// Validate a display name (1-64 chars, not just whitespace).
+/// Validate a display name (1-50 bytes, no leading/trailing whitespace).
 pub fn validate_display_name(display_name: &String) -> Result<(), ContractError> {
     let len = display_name.len();
     if len == 0 || len > types::MAX_DISPLAY_NAME_LENGTH {
         return Err(ContractError::InvalidDisplayName);
     }
 
-    // Check for whitespace only
     let mut buf = [0u8; types::MAX_DISPLAY_NAME_LENGTH as usize];
     display_name.copy_into_slice(&mut buf[..len as usize]);
+    let is_whitespace = |b: u8| matches!(b, b' ' | b'\t' | b'\n' | b'\r');
+
     let mut only_whitespace = true;
     for i in 0..len as usize {
-        if buf[i] != b' ' && buf[i] != b'\t' && buf[i] != b'\n' && buf[i] != b'\r' {
+        if !is_whitespace(buf[i]) {
             only_whitespace = false;
             break;
         }
     }
 
-    if only_whitespace {
+    if only_whitespace
+        || is_whitespace(buf[0])
+        || is_whitespace(buf[(len - 1) as usize])
+    {
         return Err(ContractError::InvalidDisplayName);
     }
 
@@ -252,12 +256,12 @@ pub fn validate_domain(domain: &String) -> Result<(), ContractError> {
 pub fn validate_x_handle(handle: &String) -> Result<(), ContractError> {
     let len = handle.len();
     if len == 0 {
-        return Err(ContractError::InvalidUsername);
+        return Err(ContractError::InvalidInput);
     }
 
     let mut buf = [0u8; 17]; // max 1 + 15
     if len > 16 {
-        return Err(ContractError::InvalidUsername);
+        return Err(ContractError::InvalidInput);
     }
     handle.copy_into_slice(&mut buf[..len as usize]);
 
@@ -265,7 +269,7 @@ pub fn validate_x_handle(handle: &String) -> Result<(), ContractError> {
     let handle_len = len as usize - start;
 
     if handle_len == 0 || handle_len > 15 {
-        return Err(ContractError::InvalidUsername);
+        return Err(ContractError::InvalidInput);
     }
 
     for i in start..len as usize {
@@ -275,7 +279,7 @@ pub fn validate_x_handle(handle: &String) -> Result<(), ContractError> {
             || (c >= b'0' && c <= b'9')
             || c == b'_')
         {
-            return Err(ContractError::InvalidUsername);
+            return Err(ContractError::InvalidInput);
         }
     }
 

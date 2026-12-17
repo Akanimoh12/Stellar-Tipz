@@ -13,7 +13,7 @@ use crate::leaderboard;
 use crate::storage::{self, DataKey, ExtendedDataKey};
 use crate::streaks;
 use crate::token;
-use crate::types::{ScheduledTip, Tip};
+use crate::types::{ScheduledTip, Tip, MAX_CREATOR_BLOCKED_TIPPERS};
 use crate::validation::{validate_message, validate_tip_for_creator};
 
 /// Create a new [`Tip`] record and store it in temporary storage.
@@ -608,7 +608,7 @@ pub fn emergency_withdraw_tips(
 ) -> Result<(), ContractError> {
     caller.require_auth();
 
-    if !storage::is_paused(env) {
+    if !storage::is_paused(env, crate::types::PauseFlag::All) {
         return Err(ContractError::ContractNotPaused);
     }
 
@@ -617,7 +617,7 @@ pub fn emergency_withdraw_tips(
     let threshold = paused_at.saturating_add(crate::admin::EMERGENCY_WITHDRAWAL_DELAY_SECS);
 
     if now < threshold {
-        return Err(ContractError::EmergencyNotAllowed);
+        return Err(ContractError::EmergencyWithdrawalNotAllowed);
     }
 
     if !storage::has_profile(env, caller) {
@@ -1129,7 +1129,7 @@ pub fn batch_tip(
 
     for i in 0..batch_len {
         let (creator, amount) = recipients.get(i).ok_or(ContractError::InvalidInput)?;
-        let mut profile = profiles.get(i).ok_or(ContractError::InvalidInput)?;
+        let mut profile = storage::get_profile(env, &creator);
 
         // Update profile balance and counts
         profile.balance = profile

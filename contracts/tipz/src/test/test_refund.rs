@@ -73,7 +73,7 @@ fn test_refund_within_window() {
         &tip_amount,
         &String::from_str(&env, "Great work!"),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     let tip_id = 0_u32;
@@ -130,7 +130,7 @@ fn test_refund_after_window_fails() {
         &tip_amount,
         &String::from_str(&env, "Great work!"),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     let tip_id = 0_u32;
@@ -172,7 +172,7 @@ fn test_auto_approve_after_timeout() {
         &tip_amount,
         &String::from_str(&env, "Great work!"),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     let tip_id = 0_u32;
@@ -227,7 +227,7 @@ fn test_creator_rejects_refund() {
         &tip_amount,
         &String::from_str(&env, "Great work!"),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     let tip_id = 0_u32;
@@ -268,7 +268,7 @@ fn test_refund_already_requested() {
         &tip_amount,
         &String::from_str(&env, "Great work!"),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     let tip_id = 0_u32;
@@ -302,7 +302,7 @@ fn test_refund_not_tipper() {
         &tip_amount,
         &String::from_str(&env, "Great work!"),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     let tip_id = 0_u32;
@@ -333,7 +333,7 @@ fn test_refund_not_creator_approve() {
         &tip_amount,
         &String::from_str(&env, "Great work!"),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     let tip_id = 0_u32;
@@ -366,7 +366,7 @@ fn test_refund_already_processed() {
         &tip_amount,
         &String::from_str(&env, "Great work!"),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     let tip_id = 0_u32;
@@ -458,7 +458,7 @@ fn test_refund_updates_credit_score() {
         &tip_amount,
         &String::from_str(&env, "Great work!"),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     let profile_before = client.get_profile(&creator);
@@ -497,7 +497,7 @@ fn test_refund_multiple_tips() {
             &tip_amount,
             &String::from_str(&env, "Great work!"),
             &false,
-            &false,
+            &false, &None, &None,
         );
     }
 
@@ -533,7 +533,7 @@ fn test_process_pending_refunds_multiple() {
             &tip_amount,
             &String::from_str(&env, "Great work!"),
             &false,
-            &false,
+            &false, &None, &None,
         );
     }
 
@@ -577,20 +577,22 @@ fn test_refund_partial_withdrawal_does_not_over_refund() {
     let tipper = Address::generate(&env);
     let creator = Address::generate(&env);
 
-    initialize_contract(&env, &client, &admin, &fee_collector);
+    let (_native_token, token_admin_client) =
+        initialize_contract(&env, &client, &admin, &fee_collector);
+    token_admin_client.mint(&tipper, &10_000_000_000);
     register_profile(&client, &creator, "creator");
 
-    let tip_amount = 1_000_000_i128;
+    let tip_amount = 10_000_000_i128;
     client.send_tip(
         &tipper,
         &creator,
         &tip_amount,
         &String::from_str(&env, "Great work!"),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
-    client.withdraw_tips(&creator, &400_000_i128);
+    client.withdraw_tips(&creator, &4_000_000_i128);
 
     let tip_id = 0_u32;
     client.request_refund(&tipper, &tip_id);
@@ -602,14 +604,16 @@ fn test_refund_partial_withdrawal_does_not_over_refund() {
 }
 
 #[test]
-fn test_refund_no_request_exists() {
+fn test_process_pending_refunds_from_with_mixed_statuses() {
     let (env, _contract_id, client) = setup_test_env();
     let admin = Address::generate(&env);
     let fee_collector = Address::generate(&env);
     let tipper = Address::generate(&env);
     let creator = Address::generate(&env);
 
-    initialize_contract(&env, &client, &admin, &fee_collector);
+    let (_native_token, token_admin_client) =
+        initialize_contract(&env, &client, &admin, &fee_collector);
+    token_admin_client.mint(&tipper, &10_000_000_000);
     register_profile(&client, &creator, "creator");
 
     for _ in 0..3 {
@@ -619,7 +623,7 @@ fn test_refund_no_request_exists() {
             &1_000_000_i128,
             &String::from_str(&env, "Great work!"),
             &false,
-            &false,
+            &false, &None, &None,
         );
     }
     for tip_id in 0..3 {
@@ -676,7 +680,7 @@ fn test_refund_no_request_exists() {
         &tip_amount,
         &String::from_str(&env, "Great work!"),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     let tip_id = 0_u32;
@@ -710,7 +714,7 @@ fn test_refund_after_ledger_window_fails() {
         &tip_amount,
         &String::from_str(&env, "Great work!"),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     let cfg = RefundConfig {
@@ -756,7 +760,7 @@ fn test_refund_at_exact_ledger_window_succeeds() {
         &tip_amount,
         &String::from_str(&env, "Great work!"),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     let cfg = RefundConfig {

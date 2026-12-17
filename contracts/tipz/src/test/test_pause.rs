@@ -9,6 +9,7 @@ use crate::TipzContractClient;
 
 const PAUSE_ALL: u32 = PauseFlag::All as u32;
 const PAUSE_TIPS: u32 = PauseFlag::Tips as u32;
+const PAUSE_WITHDRAWALS: u32 = PauseFlag::Withdrawals as u32;
 
 fn setup_env() -> (
     Env,
@@ -76,7 +77,7 @@ fn test_pause_blocks_tips() {
     let message = String::from_str(&env, "tip");
     let amount: i128 = 100_000_000;
 
-    let res = client.try_send_tip(&tipper, &creator, &amount, &message, &false, &false);
+    let res = client.try_send_tip(&tipper, &creator, &amount, &message, &false, &false, &None, &None);
     assert_eq!(res, Err(Ok(ContractError::ContractPaused)));
 }
 
@@ -91,7 +92,7 @@ fn test_unpause_allows_tips() {
     let message = String::from_str(&env, "tip");
     let amount: i128 = 100_000_000;
 
-    client.send_tip(&tipper, &creator, &amount, &message, &false, &false);
+    client.send_tip(&tipper, &creator, &amount, &message, &false, &false, &None, &None);
 }
 
 #[test]
@@ -110,27 +111,27 @@ fn test_withdraw_blocked_while_paused_and_allowed_after_unpause() {
 
     let amount: i128 = 100_000_000;
     let message = String::from_str(&env, "tip");
-    client.send_tip(&tipper, &creator, &amount, &message, &false, &false);
+    client.send_tip(&tipper, &creator, &amount, &message, &false, &false, &None, &None);
 
     let token_client = token::Client::new(&env, &sac);
-    let creator_before_pause = client.get_profile(&creator).balance;
+    let creator_before_pause = client.get_profile(&creator).profile.balance;
     let collector_before_pause = token_client.balance(&client.get_config().fee_collector);
     let contract_before_pause = token_client.balance(&contract_id);
     assert_eq!(creator_before_pause, amount);
 
-    client.pause(&admin, &PauseFlag::Withdrawals as u32);
+    client.pause(&admin, &PAUSE_WITHDRAWALS);
     let res = client.try_withdraw_tips(&creator, &amount);
     assert_eq!(res, Err(Ok(ContractError::ContractPaused)));
 
-    assert_eq!(client.get_profile(&creator).balance, creator_before_pause);
+    assert_eq!(client.get_profile(&creator).profile.balance, creator_before_pause);
     assert_eq!(token_client.balance(&client.get_config().fee_collector), collector_before_pause);
     assert_eq!(token_client.balance(&contract_id), contract_before_pause);
 
-    client.unpause(&admin, &PauseFlag::Withdrawals as u32);
+    client.unpause(&admin, &PAUSE_WITHDRAWALS);
     client.withdraw_tips(&creator, &amount);
 
-    let (net, fee) = crate::fees::calculate_fee(amount, 200).unwrap();
-    assert_eq!(client.get_profile(&creator).balance, 0);
+    let (fee, net) = crate::fees::calculate_fee(amount, 200).unwrap();
+    assert_eq!(client.get_profile(&creator).profile.balance, 0);
     assert_eq!(token_client.balance(&creator), net);
     assert_eq!(token_client.balance(&client.get_config().fee_collector), collector_before_pause + fee);
     assert_eq!(token_client.balance(&contract_id), contract_before_pause - amount);

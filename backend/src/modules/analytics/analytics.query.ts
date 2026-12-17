@@ -351,11 +351,30 @@ async function computeCreatorAnalytics(
 
   const [[totals], series, tippers] = await Promise.all([
     prisma.$queryRaw<
-      Array<{ count: number; volume: bigint; tippers: number; first: Date | null; last: Date | null }>
+      Array<{
+        count: number;
+        volume: bigint;
+        tippers: number;
+        repeatTippers: number | null;
+        recentTippers: number | null;
+        first: Date | null;
+        last: Date | null;
+      }>
     >`
       SELECT COUNT(*)::int AS "count", COALESCE(SUM("amountStroops"), 0)::bigint AS "volume",
              COUNT(DISTINCT "fromAddress" COLLATE "C")::int AS "tippers",
-             MIN("createdAt") AS "first", MAX("createdAt") AS "last"
+             MIN("createdAt") AS "first", MAX("createdAt") AS "last",
+             (SELECT COUNT(*)::int FROM (
+                SELECT "fromAddress" FROM "Tip"
+                WHERE "toAddress" = ${address} AND "status" = 'CONFIRMED'
+                  AND "createdAt" >= CURRENT_TIMESTAMP - interval '30 days'
+                  AND "createdAt" <= CURRENT_TIMESTAMP
+                GROUP BY "fromAddress" HAVING COUNT(*) >= 2
+              ) AS "repeat_tippers") AS "repeatTippers",
+             (SELECT COUNT(DISTINCT "fromAddress" COLLATE "C")::int FROM "Tip"
+              WHERE "toAddress" = ${address} AND "status" = 'CONFIRMED'
+                AND "createdAt" >= CURRENT_TIMESTAMP - interval '30 days'
+                AND "createdAt" <= CURRENT_TIMESTAMP) AS "recentTippers"
       FROM "Tip" WHERE ${received}
     `,
     prisma.$queryRaw<Array<{ bucket: string; count: number; volume: bigint; tippers: number }>>`
@@ -377,6 +396,8 @@ async function computeCreatorAnalytics(
 
   const totalTipsReceived = totals?.count ?? 0;
   const totalVolumeReceived = totals?.volume ?? BigInt(0);
+  const repeatTippers = totals?.repeatTippers ?? 0;
+  const recentTippers = totals?.recentTippers ?? 0;
 
   const summary: CreatorAnalyticsSummary = {
     totalTipsReceived,
@@ -386,6 +407,7 @@ async function computeCreatorAnalytics(
       totalTipsReceived > 0 ? (totalVolumeReceived / BigInt(totalTipsReceived)).toString() : '0',
     firstTipDate: totals?.first ? totals.first.toISOString().slice(0, 10) : null,
     lastTipDate: totals?.last ? totals.last.toISOString().slice(0, 10) : null,
+    repeatTipperRate: recentTippers > 0 ? Number((repeatTippers / recentTippers).toFixed(4)) : 0,
   };
 
   const timeSeries: CreatorAnalyticsEntry[] = series.map((row) => ({
