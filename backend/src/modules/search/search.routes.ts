@@ -18,6 +18,19 @@ const searchCreatorSchema = {
     stellarAddress: { type: 'string', example: 'GA...1' },
     imageUrl: { type: 'string', nullable: true },
     bio: { type: 'string', nullable: true },
+    highlights: {
+      type: 'array',
+      description: 'Match ranges, present only when ?highlight=true',
+      items: {
+        type: 'object',
+        properties: {
+          field: { type: 'string', enum: ['username', 'displayName'] },
+          start: { type: 'integer' },
+          end: { type: 'integer' },
+        },
+        required: ['field', 'start', 'end'],
+      },
+    },
   },
   required: ['id', 'stellarAddress'],
 };
@@ -48,6 +61,13 @@ mergeOpenApiPaths({
           in: 'query',
           required: false,
           schema: { type: 'integer', minimum: 0, default: 0 },
+        },
+        {
+          name: 'highlight',
+          in: 'query',
+          required: false,
+          schema: { type: 'boolean', default: false },
+          description: 'Include match ranges for prefix and substring matches',
         },
       ],
       responses: {

@@ -1,4 +1,5 @@
 import { prisma } from '../../db/prisma.js';
+import { serializeCreator } from './search.serializer.js';
 import type { SearchCreatorsResponse } from './search.types.js';
 
 /**
@@ -9,6 +10,7 @@ export async function searchCreators(
   query: string,
   limit: number,
   offset: number,
+  highlight = false,
 ): Promise<SearchCreatorsResponse> {
   const where = {
     deletedAt: null,
@@ -40,7 +42,7 @@ export async function searchCreators(
   ]);
 
   return {
-    data: rows,
+    data: rows.map((row) => serializeCreator(row, query, highlight)),
     pagination: {
       limit,
       offset,
