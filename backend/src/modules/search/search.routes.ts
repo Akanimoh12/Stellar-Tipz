@@ -1,11 +1,19 @@
 import { Router } from 'express';
 import * as searchController from './search.controller.js';
+import * as searchAnalyticsController from './search.analytics.controller.js';
+import { authMiddleware, requireRole } from '../auth/auth.middleware.js';
 import { env } from '../../config/env.js';
 import { mergeOpenApiPaths } from '../../docs/openapi.js';
 
 export const searchRouter = Router();
 
 searchRouter.get('/creators', searchController.searchCreators);
+searchRouter.get(
+  '/admin/zero-results',
+  authMiddleware,
+  requireRole('admin'),
+  searchAnalyticsController.getZeroResultQueries,
+);
 
 const base = `${env.API_BASE_PATH}/search`;
 
@@ -96,6 +104,59 @@ mergeOpenApiPaths({
           },
         },
         '400': { description: 'Validation error' },
+      },
+    },
+  },
+  [`${base}/admin/zero-results`]: {
+    get: {
+      tags: ['Search', 'Admin'],
+      summary: 'Top zero-result search queries',
+      description:
+        'Admin-only. Returns the most frequent normalized queries that returned no creators, counted per day in Redis. No personally identifying values are stored.',
+      security: [{ bearerAuth: [] }],
+      parameters: [
+        {
+          name: 'days',
+          in: 'query',
+          required: false,
+          schema: { type: 'integer', minimum: 1, maximum: 30, default: 7 },
+        },
+        {
+          name: 'limit',
+          in: 'query',
+          required: false,
+          schema: { type: 'integer', minimum: 1, maximum: 50, default: 50 },
+        },
+      ],
+      responses: {
+        '200': {
+          description: 'Most frequent zero-result queries',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  data: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: {
+                        query: { type: 'string' },
+                        count: { type: 'integer' },
+                      },
+                      required: ['query', 'count'],
+                    },
+                  },
+                  days: { type: 'integer' },
+                  limit: { type: 'integer' },
+                },
+                required: ['data', 'days', 'limit'],
+              },
+            },
+          },
+        },
+        '401': { description: 'Authentication required' },
+        '403': { description: 'Admin role required' },
       },
     },
   },
