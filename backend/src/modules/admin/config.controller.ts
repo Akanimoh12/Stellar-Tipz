@@ -9,9 +9,14 @@ import {
   submitSetMinTipAmountSchema,
   submitSetMinWithdrawalAmountSchema,
   submitPauseSchema,
+  setMaintenanceSchema,
+  listConfigAuditLogsQuerySchema,
 } from './config.schema.js';
 import * as configService from './config.service.js';
+import { listConfigAuditLogs } from './configAudit.service.js';
+import { isWritesBlocked, setWritesBlocked } from './maintenance.service.js';
 import { resolveAdminActor } from './admin.middleware.js';
+import type { ConfigChangeContext } from './config.types.js';
 
 // ── Helper ────────────────────────────────────────────────────────────────────
 
@@ -30,6 +35,11 @@ function resolveAdmin(req: Request): { actorId: string; adminAddress: string } {
   }
 
   return { actorId, adminAddress: stellarAddress };
+}
+
+/** Reason and client IP recorded on the config audit entry (issue #1923). */
+export function changeContext(req: Request, reason: string): ConfigChangeContext {
+  return { reason, ipAddress: req.ip ?? req.socket?.remoteAddress ?? null };
 }
 
 // ── Prepare endpoints ─────────────────────────────────────────────────────────
@@ -147,6 +157,7 @@ export async function submitSetFeeController(
       adminAddress,
       parsed.data.feeBps,
       parsed.data.signedTxXdr,
+      changeContext(req, parsed.data.reason),
     );
     res.status(200).json({ data: result });
   } catch (err) {
@@ -173,6 +184,7 @@ export async function submitSetMinTipAmountController(
       actorId,
       parsed.data.amount,
       parsed.data.signedTxXdr,
+      changeContext(req, parsed.data.reason),
     );
     res.status(200).json({ data: result });
   } catch (err) {
@@ -199,6 +211,7 @@ export async function submitSetMinWithdrawalAmountController(
       actorId,
       parsed.data.amount,
       parsed.data.signedTxXdr,
+      changeContext(req, parsed.data.reason),
     );
     res.status(200).json({ data: result });
   } catch (err) {
@@ -225,6 +238,7 @@ export async function submitSetPausedController(
       actorId,
       parsed.data.paused,
       parsed.data.signedTxXdr,
+      changeContext(req, parsed.data.reason),
     );
     res.status(200).json({ data: result });
   } catch (err) {
@@ -246,6 +260,67 @@ export async function getPendingFeeChangeController(
   try {
     const pending = await configService.getPendingFeeChange();
     res.status(200).json({ data: pending ?? null });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// ── Maintenance mode (issue #1922) ────────────────────────────────────────────
+
+/** GET /admin/config/maintenance — current writes-blocked state. */
+export async function getMaintenanceController(
+  _req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    res.status(200).json({ data: { writesBlocked: await isWritesBlocked() } });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** PUT /admin/config/maintenance — enable or disable the writes block (audited). */
+export async function setMaintenanceController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const parsed = setMaintenanceSchema.safeParse(req.body);
+    if (!parsed.success) {
+      throw new BadRequestError('Invalid request body', parsed.error.flatten());
+    }
+    const actorId = resolveAdminActor(req);
+    const result = await setWritesBlocked(
+      actorId,
+      parsed.data.enabled,
+      changeContext(req, parsed.data.reason),
+    );
+    res.status(200).json({ data: result });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// ── Config audit log (issue #1923) ────────────────────────────────────────────
+
+/** GET /admin/config/audit-logs — query config change history. */
+export async function listConfigAuditLogsController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const parsed = listConfigAuditLogsQuerySchema.safeParse(req.query);
+    if (!parsed.success) {
+      throw new BadRequestError('Invalid query parameters', parsed.error.flatten());
+    }
+    const logs = await listConfigAuditLogs(parsed.data);
+    res.status(200).json({
+      data: logs,
+      pagination: { limit: parsed.data.limit, offset: parsed.data.offset, count: logs.length },
+    });
   } catch (err) {
     next(err);
   }

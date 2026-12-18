@@ -34,6 +34,12 @@ export const signedTxXdrProperty = {
     type: 'string',
     description: 'Base64-encoded signed transaction XDR returned from the wallet.',
   },
+  reason: {
+    type: 'string',
+    minLength: 3,
+    maxLength: 500,
+    description: 'Why the change is being made; recorded in the config audit log.',
+  },
 };
 
 export const unauthorizedResponse = { description: 'Unauthorized — missing or invalid JWT' };

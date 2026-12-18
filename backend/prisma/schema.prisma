@@ -462,6 +462,35 @@ model AuditLog {
   @@index([resourceId])
 }
 
+/// Structured audit trail for admin config mutations (issue #1923): who changed
+/// what, from which value to which, from where, and why. One row per attempt.
+model ConfigAuditLog {
+  id        String   @id @default(cuid())
+  /// Id of the admin who made the change.
+  actorId   String
+  /// Machine-readable action, e.g. "admin.config.set_fee".
+  action    String
+  /// The config field changed, e.g. "fee_bps", "maintenance.writes".
+  target    String
+  /// Value before the change; null when no earlier value is known.
+  before    Json?
+  /// Value requested by the change.
+  after     Json?
+  /// Client IP the request came from.
+  ipAddress String?
+  /// Operator-supplied justification (required).
+  reason    String
+  /// "submitted", "applied", or the failure mode ("invalid_xdr", "submission_error", "network_rejected").
+  result    String   @default("applied")
+  txHash    String?
+  createdAt DateTime @default(now())
+
+  @@index([actorId])
+  @@index([action])
+  @@index([target])
+  @@index([createdAt])
+}
+
 /// A user's request to contest an action taken by moderation.
 model ModerationAppeal {
   id                 String   @id @default(cuid())

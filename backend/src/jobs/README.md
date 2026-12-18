@@ -50,6 +50,12 @@ failed.forEach(job => {
 });
 ```
 
+### Queue depth and age metrics
+The jobs process exports, per queue, `tipz_queue_waiting_jobs` and `tipz_queue_oldest_waiting_job_age_seconds`
+(see `collectQueueDepthMetrics` in `queueFactory.ts`). Queues in `CRITICAL_QUEUES` (`subscription-charge`, `payout`,
+`financial-reconciliation`) alert when their oldest waiting job is older than 10 minutes. Runbook:
+[`docs/runbooks/queue-backlog.md`](../../../docs/runbooks/queue-backlog.md).
+
 ## 3. Schedules (Cron Jobs)
 Scheduled or recurring tasks (e.g., daily cleanup, stale tip sweeps) can be implemented using BullMQ's [Repeatable Jobs](https://docs.bullmq.io/guide/jobs/repeatable).
 To schedule a recurring job, use the `repeat` option when adding it to the queue:

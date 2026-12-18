@@ -168,3 +168,41 @@ export async function assertConstantQueryCount<T>(
     );
   }
 }
+
+/**
+ * Query-budget guard (issue #1924).
+ *
+ * Runs `action` and fails when it executes more than `budget` database
+ * queries. Unlike `assertConstantQueryCount` this also catches a query added
+ * to an endpoint that is constant in page size, which an N+1 check cannot see.
+ * The failure lists every query so the regression is easy to locate.
+ *
+ * @param label   Endpoint name shown in the failure message.
+ * @param budget  Maximum number of Prisma operations the action may run.
+ *
+ * @example
+ * await assertMaxQueryCount('tips list', 1, () => getPaginatedTips({ limit: 20 }));
+ */
+export async function assertMaxQueryCount<T>(
+  label: string,
+  budget: number,
+  action: () => Promise<T>,
+): Promise<QueryCountResult<T>> {
+  const run = await countQueries(action);
+
+  if (run.count > budget) {
+    const queryList = run.queries.map((q, i) => `  ${i + 1}. ${q.model}.${q.operation}`).join('\n');
+    throw new Error(
+      [
+        `Query budget exceeded for ${label}: ${run.count} queries, budget is ${budget}.`,
+        ``,
+        `Queries executed:`,
+        queryList,
+        ``,
+        `Fix the regression, or raise the budget deliberately if the extra query is intended.`,
+      ].join('\n'),
+    );
+  }
+
+  return run;
+}

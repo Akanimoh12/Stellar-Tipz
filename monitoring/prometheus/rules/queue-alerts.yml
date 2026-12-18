@@ -1,0 +1,19 @@
+# BullMQ queue backlog alerts (issue #1929).
+# tipz_queue_oldest_waiting_job_age_seconds is exported by the jobs process
+# (backend/src/jobs/queueFactory.ts). A worker that is stopped or wedged stops
+# draining its queue, so the age of the oldest waiting job climbs without bound.
+# `critical="true"` queues are the money-moving / user-visible ones listed in
+# CRITICAL_QUEUES; CRITICAL_QUEUE_MAX_WAIT_SECONDS (600) is the threshold below.
+groups:
+  - name: stellar-tipz-queues
+    rules:
+      - alert: CriticalQueueOldestJobTooOld
+        expr: tipz_queue_oldest_waiting_job_age_seconds{critical="true"} > 600
+        for: 1m
+        labels:
+          severity: critical
+          service: jobs
+        annotations:
+          summary: "Critical queue {{ $labels.queue }} has a job waiting over 10 minutes"
+          description: "The oldest waiting job in {{ $labels.queue }} is {{ $value | humanizeDuration }} old. The worker is likely stopped or stuck."
+          runbook_url: https://github.com/Akanimoh12/Stellar-Tipz/blob/main/docs/runbooks/queue-backlog.md
