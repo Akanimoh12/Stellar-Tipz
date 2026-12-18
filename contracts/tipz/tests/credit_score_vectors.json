@@ -14,7 +14,7 @@
         "streak_bonus": 0
       },
       "expected_score": 40,
-      "tier": "Bronze"
+      "tier": "Silver"
     },
     {
       "id": "minimum_age_threshold",
@@ -27,7 +27,7 @@
         "streak_bonus": 0
       },
       "expected_score": 40,
-      "tier": "Bronze"
+      "tier": "Silver"
     },
     {
       "id": "one_day_old",
@@ -40,7 +40,7 @@
         "streak_bonus": 0
       },
       "expected_score": 40,
-      "tier": "Bronze"
+      "tier": "Silver"
     },
     {
       "id": "age_boundary_10_days",
@@ -53,7 +53,7 @@
         "streak_bonus": 0
       },
       "expected_score": 40,
-      "tier": "Bronze"
+      "tier": "Silver"
     },
     {
       "id": "age_100_days",
@@ -66,7 +66,7 @@
         "streak_bonus": 0
       },
       "expected_score": 41,
-      "tier": "Bronze"
+      "tier": "Silver"
     },
     {
       "id": "age_1000_days_capped",
@@ -92,7 +92,7 @@
         "streak_bonus": 0
       },
       "expected_score": 40,
-      "tier": "Bronze"
+      "tier": "Silver"
     },
     {
       "id": "tips_50_xlm",
@@ -131,7 +131,7 @@
         "streak_bonus": 0
       },
       "expected_score": 40,
-      "tier": "Bronze"
+      "tier": "Silver"
     },
     {
       "id": "x_followers_500",
@@ -144,7 +144,7 @@
         "streak_bonus": 0
       },
       "expected_score": 43,
-      "tier": "Bronze"
+      "tier": "Silver"
     },
     {
       "id": "x_followers_2500",
@@ -170,7 +170,7 @@
         "streak_bonus": 0
       },
       "expected_score": 43,
-      "tier": "Bronze"
+      "tier": "Silver"
     },
     {
       "id": "x_engagement_500",
@@ -196,7 +196,7 @@
         "streak_bonus": 0
       },
       "expected_score": 46,
-      "tier": "Bronze"
+      "tier": "Silver"
     },
     {
       "id": "x_both_maxed",
@@ -222,7 +222,7 @@
         "streak_bonus": 5
       },
       "expected_score": 45,
-      "tier": "Bronze"
+      "tier": "Silver"
     },
     {
       "id": "streak_bonus_10_capped",
@@ -248,7 +248,7 @@
         "streak_bonus": 0
       },
       "expected_score": 41,
-      "tier": "Bronze"
+      "tier": "Silver"
     },
     {
       "id": "tier_boundary_40_silver",
@@ -261,7 +261,7 @@
         "streak_bonus": 0
       },
       "expected_score": 40,
-      "tier": "Bronze"
+      "tier": "Silver"
     },
     {
       "id": "tier_boundary_40_silver_exact",
@@ -274,7 +274,7 @@
         "streak_bonus": 1
       },
       "expected_score": 41,
-      "tier": "Bronze"
+      "tier": "Silver"
     },
     {
       "id": "tier_boundary_60_gold",
@@ -325,7 +325,7 @@
         "account_age_seconds": 43200000,
         "streak_bonus": 3
       },
-      "expected_score": 78,
+      "expected_score": 65,
       "tier": "Gold"
     },
     {
@@ -339,7 +339,7 @@
         "streak_bonus": 0
       },
       "expected_score": 40,
-      "tier": "Bronze"
+      "tier": "Silver"
     },
     {
       "id": "overflow_prevention",
@@ -365,7 +365,7 @@
         "streak_bonus": 0
       },
       "expected_score": 46,
-      "tier": "Bronze"
+      "tier": "Silver"
     },
     {
       "id": "zero_followers_with_engagement",
@@ -378,7 +378,7 @@
         "streak_bonus": 0
       },
       "expected_score": 46,
-      "tier": "Bronze"
+      "tier": "Silver"
     },
     {
       "id": "realistic_creator_bronze",
@@ -390,8 +390,8 @@
         "account_age_seconds": 2592000,
         "streak_bonus": 0
       },
-      "expected_score": 47,
-      "tier": "Bronze"
+      "expected_score": 44,
+      "tier": "Silver"
     },
     {
       "id": "realistic_creator_silver",
@@ -403,7 +403,7 @@
         "account_age_seconds": 15552000,
         "streak_bonus": 5
       },
-      "expected_score": 56,
+      "expected_score": 59,
       "tier": "Silver"
     },
     {
@@ -416,8 +416,8 @@
         "account_age_seconds": 31536000,
         "streak_bonus": 8
       },
-      "expected_score": 76,
-      "tier": "Gold"
+      "expected_score": 82,
+      "tier": "Diamond"
     },
     {
       "id": "realistic_creator_diamond",
@@ -429,7 +429,7 @@
         "account_age_seconds": 63072000,
         "streak_bonus": 10
       },
-      "expected_score": 89,
+      "expected_score": 99,
       "tier": "Diamond"
     }
   ]

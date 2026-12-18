@@ -11,7 +11,14 @@ export const updateProfileSchema = z.object({
     .max(30)
     .regex(/^[a-zA-Z0-9_-]+$/)
     .optional(),
-  displayName: z.string().min(1).max(100).optional(),
+  displayName: z
+    .string()
+    .min(1)
+    .max(50)
+    .refine((value) => value.trim() === value, {
+      message: "Display name cannot start or end with whitespace",
+    })
+    .optional(),
   bio: z.string().max(500).optional(),
   imageUrl: z.string().url().optional(),
   avatarCid: z.string().optional(),

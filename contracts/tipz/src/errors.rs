@@ -6,7 +6,7 @@ use soroban_sdk::contracterror;
 /// on-chain error code, so existing codes must never be reused for a different meaning.
 /// Frontend messages for each variant live in `frontend-scaffold/src/helpers/error.ts`
 /// (`CONTRACT_ERROR_CODES`) and are kept in sync by a test that parses this file.
-#[contracterror]
+#[contracterror(export = false)]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[repr(u32)]
 pub enum ContractError {
@@ -75,9 +75,19 @@ pub enum ContractError {
     /// Profile is inactive beyond the cleanup threshold
     ProfileInactive = 51,
     /// Storage limit exceeded for variable-size entry
-    StorageLimitExceeded = 52,
+    StorageLimitExceeded = 59,
     /// Username is reserved and cannot be registered
-    ReservedUsername = 53,
+    ReservedUsername = 61,
+    /// Admin change proposal has expired before confirmation
+    AdminProposalExpired = 52,
+    /// Emergency withdrawal is not permitted in the current state
+    EmergencyWithdrawalNotAllowed = 53,
+    /// Caller is not authorized for this admin-only operation
+    Unauthorized = 54,
+    /// Withdrawal amount is below the configured minimum
+    WdrBelowMin = 55,
+    /// Operation must go through the multisig flow
+    MultisigRequired = 56,
     /// Configuration values are inconsistent with each other
     ConfigMismatch = 57,
     /// Multisig proposal was created under a different epoch
@@ -85,7 +95,7 @@ pub enum ContractError {
     /// Token did not credit exactly the tipped amount (fee-on-transfer or rebasing token)
     NonStandardToken = 60,
     /// Oracle price is older than the configured maximum age.
-    StalePrice = 61,
+    StalePrice = 62,
 }
 
 impl ContractError {

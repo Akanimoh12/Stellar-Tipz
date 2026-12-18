@@ -114,6 +114,7 @@ fn insert_profile(env: &Env, contract_id: &Address, address: &Address, username:
         balance: 0,
         registered_at: now,
         updated_at: now,
+        last_active_at: now,
         verification: VerificationStatus {
             is_verified: false,
             verification_type: VerificationType::Unverified,
@@ -168,6 +169,7 @@ fn fill_leaderboard(env: &Env, contract_id: &Address) -> soroban_sdk::Vec<Addres
                 balance: total,
                 registered_at: now,
                 updated_at: now,
+                last_active_at: now,
                 verification: VerificationStatus {
                     is_verified: false,
                     verification_type: VerificationType::Unverified,
@@ -255,7 +257,7 @@ fn test_send_tip_budget_short_message() {
 
     env.budget().reset_unlimited();
 
-    client.send_tip(&tipper, &creator, &amount, &message, &false, &false);
+    client.send_tip(&tipper, &creator, &amount, &message, &false, &false, &None, &None);
 
     let cpu = env.budget().cpu_instruction_cost();
     let mem = env.budget().memory_bytes_cost();
@@ -295,7 +297,7 @@ fn test_send_tip_budget_max_message() {
 
     env.budget().reset_unlimited();
 
-    client.send_tip(&tipper, &creator, &amount, &max_msg, &false, &false);
+    client.send_tip(&tipper, &creator, &amount, &max_msg, &false, &false, &None, &None);
 
     let cpu = env.budget().cpu_instruction_cost();
     let mem = env.budget().memory_bytes_cost();
@@ -348,7 +350,7 @@ fn test_send_tip_budget_full_leaderboard_rebalance() {
 
     env.budget().reset_unlimited();
 
-    client.send_tip(&tipper, &top_creator, &amount, &message, &false, &false);
+    client.send_tip(&tipper, &top_creator, &amount, &message, &false, &false, &None, &None);
 
     let cpu = env.budget().cpu_instruction_cost();
     let mem = env.budget().memory_bytes_cost();
@@ -386,7 +388,7 @@ fn test_withdraw_tips_budget() {
         &tip_amount,
         &String::from_str(&env, ""),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     // Withdraw less than the full balance (fee is 2 %, so withdraw 5 XLM).
@@ -477,7 +479,7 @@ fn test_send_tip_message_length_overhead() {
         &amount,
         &String::from_str(&env_empty, ""),
         &false,
-        &false,
+        &false, &None, &None,
     );
     let cpu_empty = env_empty.budget().cpu_instruction_cost();
 
@@ -490,7 +492,7 @@ fn test_send_tip_message_length_overhead() {
          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
     );
     env_full.budget().reset_unlimited();
-    client_full.send_tip(&tipper_full, &creator_full, &amount, &max_msg, &false, &false);
+    client_full.send_tip(&tipper_full, &creator_full, &amount, &max_msg, &false, &false, &None, &None);
     let cpu_full = env_full.budget().cpu_instruction_cost();
 
     let overhead = cpu_full.saturating_sub(cpu_empty);

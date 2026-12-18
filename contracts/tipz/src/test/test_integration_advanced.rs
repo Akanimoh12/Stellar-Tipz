@@ -94,7 +94,7 @@ fn test_multi_user_tipping_round_robin() {
     for i in 0..5 {
         let tipper = users.get(i).unwrap();
         let receiver = users.get((i + 1) % 5).unwrap();
-        client.send_tip(&tipper, &receiver, &tip_amount, &message, &false, &false);
+        client.send_tip(&tipper, &receiver, &tip_amount, &message, &false, &false, &None, &None);
     }
 
     // 3. Verify balances: Each user should have exactly 50 XLM in contract balance
@@ -128,7 +128,7 @@ fn test_withdrawal_drains_entire_balance() {
         &tip_amount,
         &String::from_str(&env, "Tip"),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     let profile_before = client.get_profile(&creator);
@@ -164,7 +164,7 @@ fn test_rapid_tips_same_creator() {
         env.ledger().set_timestamp(env.ledger().timestamp() + batch * window_secs);
         for _ in 0..50 {
             env.budget().reset_default();
-            client.send_tip(&tipper, &creator, &tip_amount, &message, &false, &false);
+            client.send_tip(&tipper, &creator, &tip_amount, &message, &false, &false, &None, &None);
         }
     }
 
@@ -185,9 +185,9 @@ fn test_leaderboard_overtake() {
     let message = String::from_str(&env, "Tip!");
 
     // Alice gets 100 XLM
-    client.send_tip(&tipper, &alice, &1_000_000_000, &message, &false, &false);
+    client.send_tip(&tipper, &alice, &1_000_000_000, &message, &false, &false, &None, &None);
     // Bob gets 50 XLM
-    client.send_tip(&tipper, &bob, &500_000_000, &message, &false, &false);
+    client.send_tip(&tipper, &bob, &500_000_000, &message, &false, &false, &None, &None);
 
     // Verify Alice is #1
     let leaderboard = client.get_leaderboard(&crate::types::LeaderboardPeriod::AllTime, &2);
@@ -195,7 +195,7 @@ fn test_leaderboard_overtake() {
     assert_eq!(leaderboard.get(1).unwrap().address, bob);
 
     // Bob gets 100 XLM more (total 150 XLM)
-    client.send_tip(&tipper, &bob, &1_000_000_000, &message, &false, &false);
+    client.send_tip(&tipper, &bob, &1_000_000_000, &message, &false, &false, &None, &None);
 
     // Verify Bob is #1
     let leaderboard_after = client.get_leaderboard(&crate::types::LeaderboardPeriod::AllTime, &2);
@@ -223,7 +223,7 @@ fn test_full_lifecycle() {
         &1_000_000_000,
         &String::from_str(&env, "A"),
         &false,
-        &false,
+        &false, &None, &None,
     );
     client.send_tip(
         &tipper,
@@ -231,7 +231,7 @@ fn test_full_lifecycle() {
         &2_000_000_000,
         &String::from_str(&env, "B"),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     // 3. Update profiles
@@ -292,7 +292,7 @@ fn test_fee_change_mid_tip() {
         &tip_amount,
         &String::from_str(&env, "Tip"),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     // Fee is 200 bps (2%)

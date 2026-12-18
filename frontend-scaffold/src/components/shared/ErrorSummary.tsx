@@ -6,7 +6,7 @@ export interface ErrorSummaryItem {
   fieldId: string;
   /** Human-readable label shown in the summary list (e.g. "Display Name"). */
   label: string;
-  /** Actionable error message (e.g. "Enter a display name between 1 and 64 characters."). */
+  /** Actionable error message (e.g. "Enter a display name between 1 and 50 characters."). */
   message: string;
 }
 

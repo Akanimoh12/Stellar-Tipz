@@ -114,7 +114,7 @@ pub fn batch_tip(
 
     for i in 0..batch_len {
         let (creator, amount) = recipients.get(i).unwrap();
-        let mut profile = profiles.get(i).unwrap();
+        let mut profile = storage::get_profile(env, &creator);
 
         // Update profile balance and counts
         profile.balance = profile

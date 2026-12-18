@@ -94,14 +94,14 @@ pub fn fetch_oracle_price(
 
     // Invoke the oracle contract via a try_invoke to prevent oracle reverts from
     // propagating to the caller.
-    let result: Result<OraclePrice, _> = env.try_invoke_contract(
+    let result = env.try_invoke_contract::<OraclePrice, soroban_sdk::Error>(
         &oracle_addr,
         &soroban_sdk::Symbol::new(env, "get_price"),
         soroban_sdk::vec![env, token.to_val()],
     );
 
     match result {
-        Ok(price) => {
+        Ok(Ok(price)) => {
             // Reject stale prices.
             if now.saturating_sub(price.updated_at) > max_price_age_secs(env) {
                 return Err(ContractError::StalePrice);
@@ -110,7 +110,7 @@ pub fn fetch_oracle_price(
             storage::set_token_oracle_price(env, token, &price);
             Ok(Some(price))
         }
-        Err(_) => {
+        _ => {
             // Oracle reverted — degrade gracefully, do not block tipping.
             Ok(None)
         }

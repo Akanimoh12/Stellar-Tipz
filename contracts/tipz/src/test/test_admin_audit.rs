@@ -70,8 +70,8 @@ fn test_admin_audit_trail_recorded_on_actions() {
     assert_eq!(entry.ledger_sequence, ctx.env.ledger().sequence());
 
     // 2. pause & unpause
-    ctx.client.pause(&ctx.admin);
-    ctx.client.unpause(&ctx.admin);
+    ctx.client.pause(&ctx.admin, &(crate::types::PauseFlag::All as u32));
+    ctx.client.unpause(&ctx.admin, &(crate::types::PauseFlag::All as u32));
 
     let history = ctx.client.get_admin_audit_history(&10, &0);
     assert_eq!(history.len(), 3);

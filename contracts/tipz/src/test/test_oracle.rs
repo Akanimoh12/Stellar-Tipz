@@ -11,7 +11,7 @@
 
 use soroban_sdk::{
     contract, contractimpl,
-    testutils::Address as _,
+    testutils::{Address as _, Ledger as _},
     Address, Env, String,
 };
 
@@ -116,8 +116,6 @@ fn fresh_price_converts_correctly() {
     });
 
     env.as_contract(&contract_id, || {
-        set_token_oracle(&env, &Address::generate(&env), &token, &oracle_id)
-            .expect("set oracle failed");
         // We bypass admin check in storage directly for the test.
         storage::set_token_oracle_address(&env, &token, &oracle_id);
 
@@ -196,7 +194,7 @@ fn admin_can_configure_oracle_price_age() {
 
     client.initialize(&admin, &fee_collector, &100, &native_token);
     assert_eq!(client.get_max_price_age_ledgers(), 720);
-    client.set_max_price_age_ledgers(&admin, &12).unwrap();
+    client.set_max_price_age_ledgers(&admin, &12);
     assert_eq!(client.get_max_price_age_ledgers(), 12);
     assert_eq!(client.get_config().max_price_age_ledgers, 12);
 }

@@ -29,3 +29,25 @@ export interface TipReceiptDto {
   createdAt: string;
   explorerUrl: string;
 }
+
+export interface TipByTxDto {
+  indexed: true;
+  status: string;
+  tip: TipResponseDto & { isAnonymous: boolean; tokenCode: string };
+}
+
+export interface TopSupporterDto {
+  rank: number;
+  anonymous: boolean;
+  stellarAddress: string | null;
+  username: string | null;
+  displayName: string | null;
+  totalStroops: string;
+  tipCount: number;
+}
+
+export interface TopSupportersDto {
+  creatorId: string;
+  period: string;
+  supporters: TopSupporterDto[];
+}

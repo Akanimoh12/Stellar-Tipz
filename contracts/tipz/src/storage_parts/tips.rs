@@ -199,7 +199,7 @@ pub fn add_tipper_tip(env: &Env, tipper: &Address, tip_id: u32) {
 pub fn get_subscriber_sub_count(env: &Env, subscriber: &Address) -> u32 {
     env.storage()
         .persistent()
-        .get(&DataKey::SubscriberSubCount(subscriber.clone()))
+        .get(&ExtendedDataKey::SubscriberSubCount(subscriber.clone()))
         .unwrap_or(0)
 }
 
@@ -275,28 +275,35 @@ pub fn set_streak(env: &Env, streak: &crate::types::Streak) {
 }
 
 /// Return the total streak bonus accumulated for a creator.
-///
-/// Streak-bonus storage is intentionally disabled. Persisting it requires either
-/// a new `DataKey` variant (increases contract footprint) or embedding a
-/// `streak_bonus` field in `Profile` (requires a storage-schema migration). Both
-/// options are deferred to the next planned contract upgrade. The three helpers
-/// are kept as zero-cost stubs so existing call sites compile without change.
-/// See PR #745 for the full deferral rationale.
-pub fn get_creator_streak_bonus(_env: &Env, _creator: &Address) -> u32 {
-    0
+pub fn get_creator_streak_bonus(env: &Env, creator: &Address) -> u32 {
+    let key = ExtendedDataKey::CreatorStreakBonus(creator.clone());
+    let bonus = env.storage().persistent().get(&key).unwrap_or(0);
+    extend_persistent_ttl(env, &key, PersistentTier::Standard);
+    bonus
 }
 
 /// Add streak bonus points to a creator.
-///
-/// No-op until `streak_bonus` is introduced to `Profile` during a planned
-/// storage-schema migration. See [`get_creator_streak_bonus`] for details.
-pub fn add_creator_streak_bonus(_env: &Env, _creator: &Address, _bonus: u32) {}
+pub fn add_creator_streak_bonus(env: &Env, creator: &Address, bonus: u32) {
+    let current = get_creator_streak_bonus(env, creator);
+    let key = ExtendedDataKey::CreatorStreakBonus(creator.clone());
+    env.storage()
+        .persistent()
+        .set(&key, &current.saturating_add(bonus));
+    extend_persistent_ttl(env, &key, PersistentTier::Standard);
+}
 
 /// Adjust a creator's streak bonus by a signed delta.
-///
-/// No-op until `streak_bonus` is introduced to `Profile` during a planned
-/// storage-schema migration. See [`get_creator_streak_bonus`] for details.
-pub fn adjust_creator_streak_bonus(_env: &Env, _creator: &Address, _delta: i32) {}
+pub fn adjust_creator_streak_bonus(env: &Env, creator: &Address, delta: i32) {
+    let current = get_creator_streak_bonus(env, creator);
+    let updated = if delta >= 0 {
+        current.saturating_add(delta as u32)
+    } else {
+        current.saturating_sub(delta.unsigned_abs())
+    };
+    let key = ExtendedDataKey::CreatorStreakBonus(creator.clone());
+    env.storage().persistent().set(&key, &updated);
+    extend_persistent_ttl(env, &key, PersistentTier::Standard);
+}
 
 /// Remove all per-tipper tip index entries from temporary storage.
 ///

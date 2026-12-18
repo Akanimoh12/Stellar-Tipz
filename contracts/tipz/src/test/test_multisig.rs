@@ -8,6 +8,7 @@ use soroban_sdk::{
 use crate::errors::ContractError;
 use crate::multisig::Action;
 use crate::test::test_init::{setup_test_contract, setup_test_contract_with_admin};
+use crate::types::PauseFlag;
 use crate::TipzContractClient;
 
 const PAUSE_ALL: u32 = PauseFlag::All as u32;
@@ -216,14 +217,14 @@ fn test_approve_fails_after_signer_set_change() {
     let signer2 = Address::generate(&env);
     let signer3 = Address::generate(&env);
 
-    let client = setup_test_contract(&env, &admin);
+    let client = setup_test_contract_with_admin(&env, &admin);
 
     let signers = vec![&env, signer1.clone(), signer2.clone(), signer3.clone()];
     client.set_multisig_config(&admin, &2, &signers);
 
     // 1 of 2 approvals so far, proposal is still pending
     let proposal_id = client.propose_action(&signer1, &Action::Pause);
-    assert!(!client.is_paused());
+    assert!(!client.is_paused(&PAUSE_ALL));
 
     // Signer set changes before the second approval lands
     let new_signers = vec![&env, signer1.clone(), signer2.clone()];
@@ -232,7 +233,7 @@ fn test_approve_fails_after_signer_set_change() {
     // The stale approval can no longer push this proposal through
     let result = client.try_approve_action(&signer2, &proposal_id);
     assert_eq!(result, Err(Ok(ContractError::ProposalEpochMismatch)));
-    assert!(!client.is_paused());
+    assert!(!client.is_paused(&PAUSE_ALL));
 }
 
 #[test]
@@ -245,7 +246,7 @@ fn test_approve_fails_after_threshold_change() {
     let signer2 = Address::generate(&env);
     let signer3 = Address::generate(&env);
 
-    let client = setup_test_contract(&env, &admin);
+    let client = setup_test_contract_with_admin(&env, &admin);
 
     let signers = vec![&env, signer1.clone(), signer2.clone(), signer3.clone()];
     client.set_multisig_config(&admin, &2, &signers);
@@ -257,7 +258,7 @@ fn test_approve_fails_after_threshold_change() {
 
     let result = client.try_approve_action(&signer2, &proposal_id);
     assert_eq!(result, Err(Ok(ContractError::ProposalEpochMismatch)));
-    assert!(!client.is_paused());
+    assert!(!client.is_paused(&PAUSE_ALL));
 }
 
 #[test]
@@ -270,7 +271,7 @@ fn test_proposal_created_after_config_change_executes_normally() {
     let signer2 = Address::generate(&env);
     let signer3 = Address::generate(&env);
 
-    let client = setup_test_contract(&env, &admin);
+    let client = setup_test_contract_with_admin(&env, &admin);
 
     let signers = vec![&env, signer1.clone(), signer2.clone(), signer3.clone()];
     client.set_multisig_config(&admin, &2, &signers);
@@ -282,5 +283,5 @@ fn test_proposal_created_after_config_change_executes_normally() {
     // A proposal created under the new config approves and executes as usual
     let proposal_id = client.propose_action(&signer1, &Action::Pause);
     client.approve_action(&signer2, &proposal_id);
-    assert!(client.is_paused());
+    assert!(client.is_paused(&PAUSE_ALL));
 }

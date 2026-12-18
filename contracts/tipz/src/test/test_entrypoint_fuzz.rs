@@ -24,6 +24,7 @@ const COVERED_ENTRYPOINTS: &[&str] = &[
     "get_profile",
     "get_profile_by_username",
     "send_tip",
+    "batch_tip",
     "send_tip_on_behalf",
     "withdraw_tips",
     "emergency_withdraw_tips",
@@ -46,6 +47,14 @@ const COVERED_ENTRYPOINTS: &[&str] = &[
     "calculate_credit_score",
     "get_credit_tier",
     "get_credit_breakdown",
+    "get_credit_staleness_threshold",
+    "set_credit_staleness_threshold",
+    "recompute_credit_scores_page",
+    "purge_expired_proposals",
+    "remove_token_oracle",
+    "set_token_oracle",
+    "set_max_sender_contribution",
+    "update_social_links",
     "get_streak",
     "get_leaderboard",
     "reset_leaderboard",
@@ -199,7 +208,7 @@ proptest! {
         let _ = client.try_deregister_profile(&other);
         let _ = client.try_deactivate_profile(&other, &admin);
         let _ = client.try_reactivate_profile(&other, &admin);
-        let _ = client.try_send_tip(&other, &admin, &amount, &text, &false, &false);
+        let _ = client.try_send_tip(&other, &admin, &amount, &text, &false, &false, &None, &None);
         let _ = client.try_send_tip_on_behalf(&other, &fee_collector, &admin, &amount, &text);
         let _ = client.try_withdraw_tips(&other, &amount);
         let _ = client.try_emergency_withdraw_tips(&other, &amount);
@@ -253,7 +262,7 @@ proptest! {
         let _ = client.try_get_stats();
         let _ = client.try_get_config();
         let _ = client.get_version();
-        let _ = client.is_paused();
+        let _ = client.is_paused(&n);
         let _ = client.get_min_tip_amount();
         let _ = client.get_min_withdrawal_amount();
         let _ = client.get_circuit_breaker_config();
@@ -270,6 +279,7 @@ proptest! {
             response_window_secs: seconds,
             non_refundable_fee_bps: n,
             request_ttl_ledgers: n,
+            refund_window_ledgers: n,
         });
         let _ = amount;
     }

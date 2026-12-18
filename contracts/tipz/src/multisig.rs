@@ -244,7 +244,7 @@ pub fn cancel_proposal(
     let mut proposal: Proposal = env
         .storage()
         .instance()
-        .get(&DataKey::Proposal(proposal_id))
+        .get(&ExtendedDataKey::Proposal(proposal_id))
         .ok_or(ContractError::NotFound)?;
 
     // Check if already executed
@@ -266,7 +266,7 @@ pub fn cancel_proposal(
     proposal.cancelled = true;
     env.storage()
         .instance()
-        .set(&DataKey::Proposal(proposal_id), &proposal);
+        .set(&ExtendedDataKey::Proposal(proposal_id), &proposal);
 
     // Emit event
     crate::events::emit_proposal_cancelled(env, proposal_id, proposer);

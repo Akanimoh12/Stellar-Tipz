@@ -51,6 +51,7 @@ fn blank_profile(env: &Env, now: u64) -> Profile {
         balance: 0,
         registered_at: now,
         updated_at: now,
+        last_active_at: now,
         verification: crate::types::VerificationStatus::default(),
         domain: String::from_str(env, ""),
         domain_verified: false,

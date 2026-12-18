@@ -547,7 +547,7 @@ The display name is empty, longer than the allowed maximum, or contains control 
 
 **Resolution**
 
-Keep the display name between 1 and 64 characters and avoid control characters.
+Keep the display name between 1 and 50 bytes, remove leading/trailing whitespace, and avoid control characters.
 
 ---
 
