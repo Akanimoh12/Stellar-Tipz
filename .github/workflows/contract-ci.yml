@@ -94,6 +94,14 @@ jobs:
       - name: Build WASM (soroban)
         run: soroban contract build
 
+      - name: Report WASM size
+        run: |
+          WASM_PATH="target/wasm32-unknown-unknown/release/tipz_contract.wasm"
+          SIZE=$(stat -c%s "$WASM_PATH" 2>/dev/null || stat -f%z "$WASM_PATH")
+          echo "### WASM size" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`$WASM_PATH\`: ${SIZE} bytes ($(( SIZE / 1024 )) KB)" >> "$GITHUB_STEP_SUMMARY"
+          echo "WASM size: ${SIZE} bytes ($(( SIZE / 1024 )) KB)"
+
       - name: Generate contract ABI spec
         run: bash ../scripts/generate-contract-spec.sh
 
