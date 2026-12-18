@@ -4,6 +4,7 @@ import { logger } from '../../common/utils/logger.js';
 import { NotFoundError } from '../../common/errors/AppError.js';
 import { createNotification } from '../../modules/notifications/notifications.service.js';
 import { submitScheduledWithdrawal } from './payoutSubmission.js';
+import { withIdempotency } from './payoutIdempotency.js';
 import { observeWithdrawal } from '../../common/observability/businessMetrics.js';
 import type { PayoutCadence } from '@prisma/client';
 
@@ -168,7 +169,7 @@ export interface PayoutAttemptResult {
  * Records success/failure, advances nextRunAt, retries with backoff on failure,
  * and after exhausting attempts pauses the schedule and notifies the creator.
  */
-export async function attemptPayout(
+async function runAttemptPayout(
   schedule: {
     id: string;
     userId: string;
@@ -177,8 +178,8 @@ export async function attemptPayout(
     consecutiveFailures: number;
     user: { id: string; stellarAddress: string };
   },
-  now = new Date(),
-  submit: typeof submitScheduledWithdrawal = submitScheduledWithdrawal,
+  now: Date,
+  submit: typeof submitScheduledWithdrawal,
 ): Promise<PayoutAttemptResult> {
   const balance = await getWithdrawableBalance(schedule.user.stellarAddress);
   const threshold = schedule.thresholdStroops;
@@ -253,6 +254,45 @@ export async function attemptPayout(
       reason: err instanceof Error ? err.message : 'unknown error',
     };
   }
+}
+
+/**
+ * Attempts a single scheduled payout. An optional idempotency key makes the
+ * whole attempt (DB updates + network submission) replay-safe (issue #1898).
+ * The default `now`/`submit` arguments are preserved for existing callers.
+ */
+export async function attemptPayout(
+  schedule: Parameters<typeof runAttemptPayout>[0],
+  now = new Date(),
+  submit: typeof submitScheduledWithdrawal = submitScheduledWithdrawal,
+  idempotencyKey?: string,
+): Promise<PayoutAttemptResult> {
+  if (!idempotencyKey) {
+    return runAttemptPayout(schedule, now, submit);
+  }
+  const key = `payout-attempt:${schedule.userId}:${idempotencyKey}`;
+  const { result } = await withIdempotency(key, () =>
+    runAttemptPayout(schedule, now, submit),
+  );
+  return result;
+}
+
+/**
+ * Creates (triggers) a payout for a creator from an HTTP request. The caller
+ * supplies an Idempotency-Key header; replaying it returns the stored result.
+ */
+export async function triggerPayout(
+  userId: string,
+  idempotencyKey: string,
+): Promise<PayoutAttemptResult> {
+  const schedule = await prisma.payoutSchedule.findUnique({
+    where: { userId },
+    include: { user: { select: { id: true, stellarAddress: true } } },
+  });
+  if (!schedule) {
+    throw new NotFoundError('Payout schedule not found');
+  }
+  return attemptPayout(schedule, new Date(), submitScheduledWithdrawal, idempotencyKey);
 }
 
 /** When paused we still set a nextRunAt far in the future to avoid busy-looping. */

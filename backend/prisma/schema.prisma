@@ -24,6 +24,8 @@ model User {
   imageUrl      String?
   avatarCid     String?
   xHandle       String?
+  /// Validated https-only social links (issue #1897): [{ type, url }], max 5.
+  links         Json    @default("[]")
   /// Optional creator category used to filter category leaderboards.
   category      String?
   role          String   @default("user")

@@ -10,6 +10,7 @@ import { config } from '../../config/index.js';
 import { logger } from '../../common/utils/logger.js';
 import { BadRequestError } from '../../common/errors/AppError.js';
 import { rpcCall } from '../../common/stellar/rpcClient.js';
+import { withIdempotency } from './payoutIdempotency.js';
 
 export interface ScheduledWithdrawalResult {
   txHash: string;
@@ -27,7 +28,7 @@ export interface ScheduledWithdrawalResult {
  * This module is isolated so it can be mocked in tests without touching the
  * Stellar network.
  */
-export async function submitScheduledWithdrawal(
+async function submitScheduledWithdrawalOnce(
   creatorAddress: string,
   grossAmountStroops: bigint,
 ): Promise<ScheduledWithdrawalResult> {
@@ -79,4 +80,23 @@ export async function submitScheduledWithdrawal(
     txHash: send.hash,
     netAmountStroops: (grossAmountStroops - fee).toString(),
   };
+}
+
+/**
+ * Submits a scheduled withdrawal with optional idempotency. When an
+ * Idempotency-Key is supplied (issue #1898), concurrent or replayed submissions
+ * with the same key reuse the stored result instead of re-broadcasting a tx.
+ */
+export async function submitScheduledWithdrawal(
+  creatorAddress: string,
+  grossAmountStroops: bigint,
+  idempotencyKey?: string,
+): Promise<ScheduledWithdrawalResult> {
+  const key = idempotencyKey
+    ? `payout-submit:${creatorAddress}:${idempotencyKey}`
+    : undefined;
+  const { result } = await withIdempotency(key, () =>
+    submitScheduledWithdrawalOnce(creatorAddress, grossAmountStroops),
+  );
+  return result;
 }

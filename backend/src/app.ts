@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import pinoHttp from 'pino-http';
 import swaggerUi from 'swagger-ui-express';
 import { env } from './config/env.js';
+import { buildCorsOptions } from './config/cors.js';
 import { createV1Router } from './api/v1.routes.js';
 import { createVersionedApiRouter, parseVersionedApiBasePath } from './api/versioning.js';
 import { errorHandler, notFoundHandler } from './common/middleware/errorHandler.js';
@@ -129,14 +130,9 @@ export function createApp(): Express {
   });
   app.use(ogMount, helmet.contentSecurityPolicy({ directives: { ...strictCspDirectives, 'frame-ancestors': ['*'] } }));
 
-  app.use(
-    cors({
-      origin: env.CORS_ORIGIN,
-      credentials: true,
-      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'x-request-id'],
-    }),
-  );
+  // Credentials are enabled for cookie-mode refresh tokens (issue #1890);
+  // buildCorsOptions also permits the CSRF header in preflight requests.
+  app.use(cors(buildCorsOptions(env.CORS_ORIGIN)));
 
   app.use(optionalAuth);
   app.use(globalRateLimiter);
@@ -144,30 +140,19 @@ export function createApp(): Express {
   app.use(requestId);
   app.use(requestTimeoutAndSignal);
 
-  // Per-route request body size limits (issue #1637)
-  // Routes with small expected payloads get tighter limits
-  const strictJsonLimiter = express.json({ limit: '32kb' });
-  const standardJsonLimiter = express.json({ limit: '256kb' });
-  const defaultJsonLimiter = express.json({ limit: '1mb' });
+  // Per-route request body size limits (issues #1637, #1889).
+  // The default is deliberately tight (16kb): every route rejects oversized
+  // JSON with 413 PAYLOAD_TOO_LARGE in the standard error envelope. Only IPFS
+  // metadata uploads opt into a larger JSON body (issue #1889).
+  const defaultJsonLimiter = express.json({ limit: '16kb' });
+  const ipfsJsonLimiter = express.json({ limit: '1mb' });
 
-  // Auth endpoints: very strict (challenge + signature are small)
-  app.use('/api/v1/auth', strictJsonLimiter);
+  // Mounted before the default limiter so IPFS uploads are parsed with the
+  // raised limit; multipart uploads skip both limiters and are bounded by
+  // Multer instead (see ipfs.routes.ts).
+  app.use('/api/v1/ipfs', ipfsJsonLimiter);
 
-  // API keys and sensitive operations: strict
-  app.use('/api/v1/api-keys', strictJsonLimiter);
-
-  // Admin and moderation: moderate
-  app.use('/api/v1/admin', standardJsonLimiter);
-  app.use('/api/v1/moderation', standardJsonLimiter);
-
-  // Webhook operations: moderate (but not webhook callbacks which are raw)
-  app.use('/api/v1/webhooks', standardJsonLimiter);
-
-  // Privacy and email operations: moderate
-  app.use('/api/v1/privacy', standardJsonLimiter);
-  app.use('/api/v1/email', standardJsonLimiter);
-
-  // Global default: 1mb for remaining routes
+  // Global default: 16kb for every other route.
   app.use(defaultJsonLimiter);
 
   app.use(

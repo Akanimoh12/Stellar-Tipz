@@ -1,4 +1,5 @@
-import type { ProfileResponseDto } from './profiles.dto.js';
+import type { ProfileLinkDto, ProfileResponseDto } from './profiles.dto.js';
+import { profileLinkSchema } from './profiles.schema.js';
 
 const TIERS: { min: number; max: number; label: string }[] = [
   { min: 0, max: 299, label: 'New' },
@@ -13,6 +14,15 @@ function computeTier(value: number | null | undefined): string {
   return TIERS.find((t) => value >= t.min && value <= t.max)?.label ?? 'New';
 }
 
+/** Normalize stored links to safe, https-only entries before exposing them. */
+function serializeLinks(value: unknown): ProfileLinkDto[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 5).flatMap((entry) => {
+    const parsed = profileLinkSchema.safeParse(entry);
+    return parsed.success ? [parsed.data] : [];
+  });
+}
+
 interface ProfileRow {
   id: string;
   stellarAddress: string;
@@ -23,6 +33,7 @@ interface ProfileRow {
   avatarCid: string | null;
   creditScore: { value: number; computedAt: Date } | null;
   xHandle: string | null;
+  links?: unknown;
   createdAt: Date | string;
   updatedAt: Date | string;
 }
@@ -46,6 +57,7 @@ export function serializeProfile(
     creditScore: profile.creditScore?.value ?? null,
     creditTier: computeTier(profile.creditScore?.value),
     xHandle: profile.xHandle,
+    links: serializeLinks(profile.links),
     createdAt:
       profile.createdAt instanceof Date
         ? profile.createdAt.toISOString()
