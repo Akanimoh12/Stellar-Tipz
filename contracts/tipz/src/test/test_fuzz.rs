@@ -126,10 +126,17 @@ proptest! {
         let env = Env::default();
         let result = validate_display_name(&bytes(&env, &display_name));
 
-        let has_non_ascii_whitespace = display_name
-            .iter()
-            .any(|&b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r'));
-        let expected = if display_name.is_empty() || display_name.len() > 64 || !has_non_ascii_whitespace {
+        let is_whitespace = |b: u8| matches!(b, b' ' | b'\t' | b'\n' | b'\r');
+        let all_whitespace = display_name.iter().all(|&b| is_whitespace(b));
+        let edge_whitespace = display_name
+            .first()
+            .zip(display_name.last())
+            .is_some_and(|(&first, &last)| is_whitespace(first) || is_whitespace(last));
+        let expected = if display_name.is_empty()
+            || display_name.len() > 50
+            || all_whitespace
+            || edge_whitespace
+        {
             Err(ContractError::InvalidDisplayName)
         } else {
             Ok(())
@@ -218,9 +225,9 @@ fn regression_maximum_length_strings_hit_exact_boundaries() {
         Err(ContractError::InvalidUsername)
     );
 
-    assert_eq!(validate_display_name(&bytes(&env, &[b'a'; 64])), Ok(()));
+    assert_eq!(validate_display_name(&bytes(&env, &[b'a'; 50])), Ok(()));
     assert_eq!(
-        validate_display_name(&bytes(&env, &[b'a'; 65])),
+        validate_display_name(&bytes(&env, &[b'a'; 51])),
         Err(ContractError::InvalidDisplayName)
     );
 

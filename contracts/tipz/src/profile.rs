@@ -16,7 +16,7 @@ use crate::validation;
 /// # Parameters
 /// - `caller`       – address of the creator; must authorise the call.
 /// - `username`     – unique handle (3-32 chars, `[a-z0-9_]`, starts with `[a-z]`).
-/// - `display_name` – human-readable name (1-64 characters).
+/// - `display_name` – human-readable name (1-50 bytes).
 /// - `bio`          – short biography (0-280 characters).
 /// - `image_url`    – profile image URL or IPFS CID (0-256 characters).
 /// - `x_handle`     – optional X (Twitter) handle (stored as-is).
@@ -27,7 +27,7 @@ use crate::validation;
 /// # Errors
 /// - [`ContractError::NotInitialized`]    – contract has not been set up yet.
 /// - [`ContractError::InvalidUsername`]   – username fails format validation.
-/// - [`ContractError::InvalidDisplayName`] – display name is empty or > 64 chars.
+/// - [`ContractError::InvalidDisplayName`] – display name is empty, > 50 bytes, or has leading/trailing whitespace.
 /// - [`ContractError::MessageTooLong`]    – bio exceeds 280 characters.
 /// - [`ContractError::InvalidImageUrl`]   – image URL exceeds 256 characters.
 /// - [`ContractError::AlreadyRegistered`] – caller already has a profile.
@@ -178,10 +178,7 @@ pub fn update_profile(
     let mut profile = storage::get_profile(env, &caller);
 
     if let Some(ref dn) = display_name {
-        let len = dn.len();
-        if len == 0 || len > MAX_DISPLAY_NAME_LENGTH {
-            return Err(ContractError::InvalidDisplayName);
-        }
+        validation::validate_display_name(dn)?;
         profile.display_name = dn.clone();
     }
 
@@ -728,7 +725,7 @@ pub fn cleanup_inactive_profiles(
         if cleaned >= cap {
             break;
         }
-        if cleanup_inactive_profile(env, admin.clone(), &target).is_ok() {
+        if cleanup_inactive_profile(env, admin.clone(), target).is_ok() {
             cleaned += 1;
         }
     }

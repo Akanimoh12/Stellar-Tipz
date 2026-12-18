@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../../db/prisma.js";
 import { logger } from "../../common/utils/logger.js";
 import { scheduleWebhookDelivery } from "../../jobs/webhookDelivery.js";
@@ -66,7 +67,11 @@ export async function dispatchWebhookEvent(
   const outcomes = await Promise.allSettled(
     eligibleSubscriptions.map(async (subscription) => {
       const delivery = await prisma.webhookDelivery.create({
-        data: { subscriptionId: subscription.id },
+        data: {
+          subscriptionId: subscription.id,
+          event,
+          payload: envelope as Prisma.InputJsonValue,
+        },
       });
 
       await scheduleWebhookDelivery(

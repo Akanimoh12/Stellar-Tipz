@@ -158,7 +158,7 @@ fn register_profile(env: Env, caller: Address, username: String, display_name: S
 |-------|------|-------------|
 | `caller` | `Address` | Must authorize |
 | `username` | `String` | 3-32 chars, `[a-z][a-z0-9_]*`, no `__`, no trailing `_` |
-| `display_name` | `String` | 1-64 chars, non-whitespace |
+| `display_name` | `String` | 1-50 bytes, non-whitespace, no leading/trailing whitespace |
 | `bio` | `String` | Max 280 chars |
 | `image_url` | `String` | Max 256 chars |
 | `x_handle` | `String` | Optional, max 15 chars after `@` |
@@ -1480,7 +1480,7 @@ fn is_profile_inactive_eligible(env: Env, address: Address) -> bool
 | 9 | `AlreadyRegistered` | Address already has a profile |
 | 10 | `UsernameTaken` | Username is in use by another creator |
 | 11 | `InvalidUsername` | Username fails format validation |
-| 12 | `InvalidDisplayName` | Display name is empty or > 64 chars |
+| 12 | `InvalidDisplayName` | Display name is empty, > 50 bytes, or has leading/trailing whitespace |
 | 13 | `InvalidAmount` | Amount is zero, negative, or invalid |
 | 14 | `InsufficientBalance` | Not enough balance to withdraw |
 | 15 | `BalanceNotZero` | Cannot deregister with unwithdrawn balance |
@@ -1639,7 +1639,7 @@ fn is_profile_inactive_eligible(env: Env, address: Address) -> bool
 struct Profile {
     owner: Address,
     username: String,           // 3-32 chars, [a-z][a-z0-9_]*
-    display_name: String,       // 1-64 chars
+    display_name: String,       // 1-50 bytes
     bio: String,                // 0-280 chars
     website: String,            // 0-200 chars
     image_url: String,          // 0-256 chars

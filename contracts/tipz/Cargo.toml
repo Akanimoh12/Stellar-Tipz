@@ -13,7 +13,18 @@ doctest = false
 [dependencies]
 soroban-sdk = { workspace = true }
 
+[features]
+default = []
+# Pulls in `soroban-sdk/testutils` and `std` (see `lib.rs`) for integration tests.
+testutils = ["soroban-sdk/testutils"]
+# Opt-in diagnostics only useful while developing/debugging locally (e.g. extra
+# internal consistency checks). Never enabled for the release WASM that gets
+# deployed on-chain, so it adds no size to that binary (see issue #1878).
+debug = []
+
 [dev-dependencies]
 proptest = "1.10.0"
 soroban-sdk = { workspace = true, features = ["testutils"] }
 insta = "1.39.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

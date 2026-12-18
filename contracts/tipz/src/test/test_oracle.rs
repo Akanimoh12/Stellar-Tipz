@@ -11,14 +11,15 @@
 
 use soroban_sdk::{
     contract, contractimpl,
-    testutils::Address as _,
+    testutils::{Address as _, Ledger as _},
     Address, Env, String,
 };
 
 use crate::{
+    errors::ContractError,
     oracle::{convert_to_xlm_equivalent, fetch_oracle_price, set_token_oracle},
     storage,
-    types::{OraclePrice, ORACLE_PRICE_MAX_AGE_SECS, ORACLE_PRICE_SCALE},
+    types::{OraclePrice, ORACLE_PRICE_SCALE},
     TipzContract,
 };
 
@@ -115,8 +116,6 @@ fn fresh_price_converts_correctly() {
     });
 
     env.as_contract(&contract_id, || {
-        set_token_oracle(&env, &Address::generate(&env), &token, &oracle_id)
-            .expect("set oracle failed");
         // We bypass admin check in storage directly for the test.
         storage::set_token_oracle_address(&env, &token, &oracle_id);
 
@@ -135,9 +134,9 @@ fn stale_price_rejected() {
     let token = Address::generate(&env);
     let oracle_id = deploy_mock_oracle(&env);
 
-    // Price updated_at is far in the past (beyond ORACLE_PRICE_MAX_AGE_SECS).
+    // Price updated_at is far in the past (beyond the default ledger window).
     let now = env.ledger().timestamp();
-    let stale_updated_at = now.saturating_sub(ORACLE_PRICE_MAX_AGE_SECS + 1);
+    let stale_updated_at = now.saturating_sub(720 * 5 + 1);
     let price = OraclePrice {
         price_scaled: ORACLE_PRICE_SCALE,
         updated_at: stale_updated_at,
@@ -151,7 +150,7 @@ fn stale_price_rejected() {
 
         // fetch_oracle_price must reject the stale price.
         let result = fetch_oracle_price(&env, &token);
-        assert!(result.is_none(), "stale price must be rejected by fetch_oracle_price");
+        assert_eq!(result, Err(ContractError::StalePrice));
 
         // convert must also return 0 when only stale price is available.
         let xlm = convert_to_xlm_equivalent(&env, &token, 1_000_000);
@@ -177,11 +176,27 @@ fn oracle_revert_returns_zero_not_panic() {
 
         // A reverting oracle must not propagate the panic.
         let result = fetch_oracle_price(&env, &token);
-        assert!(result.is_none(), "reverting oracle must return None");
+        assert_eq!(result, Ok(None));
 
         let xlm = convert_to_xlm_equivalent(&env, &token, 1_000_000);
         assert_eq!(xlm, 0, "reverting oracle must yield 0, not panic");
     });
+}
+
+#[test]
+fn admin_can_configure_oracle_price_age() {
+    let env = make_env();
+    let contract_id = register_tipz(&env);
+    let admin = Address::generate(&env);
+    let fee_collector = Address::generate(&env);
+    let native_token = Address::generate(&env);
+    let client = crate::TipzContractClient::new(&env, &contract_id);
+
+    client.initialize(&admin, &fee_collector, &100, &native_token);
+    assert_eq!(client.get_max_price_age_ledgers(), 720);
+    client.set_max_price_age_ledgers(&admin, &12);
+    assert_eq!(client.get_max_price_age_ledgers(), 12);
+    assert_eq!(client.get_config().max_price_age_ledgers, 12);
 }
 
 // ── Cached price fallback within staleness window ────────────────────────────

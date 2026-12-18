@@ -25,6 +25,31 @@ export async function projectProfileRegistered(event: DecodedEvent, isNewEvent =
     create: { stellarAddress: owner, username: name },
     update: name === null ? {} : { username: name },
   });
+  if (
+    previous?.username &&
+    name &&
+    previous.username.toLowerCase() !== name.toLowerCase()
+  ) {
+    const usernameHistory = (prisma as unknown as {
+      usernameHistory?: { create: (args: unknown) => Promise<unknown> };
+    }).usernameHistory;
+    if (usernameHistory) {
+      const user = await prisma.user.findUnique({
+        where: { stellarAddress: owner },
+        select: { id: true },
+      });
+      if (!user) return;
+      const changedAt = new Date();
+      await usernameHistory.create({
+        data: {
+          username: previous.username,
+          userId: user.id,
+          changedAt,
+          reservedUntil: new Date(changedAt.getTime() + 30 * 24 * 60 * 60 * 1000),
+        },
+      });
+    }
+  }
   // A newly registered creator must be findable immediately, not after the
   // search cache TTL (issue #1267).
   await invalidateCreatorSearch([previous?.username, previous?.displayName, name]);

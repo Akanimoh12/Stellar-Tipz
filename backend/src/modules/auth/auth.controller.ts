@@ -26,6 +26,11 @@ import {
   setRefreshTokenCookies,
 } from "./auth.cookies.js";
 
+/** Origin supplied in the body wins; browsers always send an Origin header. */
+function resolveOrigin(req: Request, bodyOrigin?: string): string | undefined {
+  return bodyOrigin || req.get('origin') || undefined;
+}
+
 /**
  * POST /auth/challenge
  * Creates an authentication challenge for a Stellar wallet address.
@@ -36,8 +41,13 @@ export async function challengeController(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const { stellarAddress, network } = challengeSchema.parse(req.body);
-    const response = await createChallenge(stellarAddress, network, req.ip);
+    const { stellarAddress, network, origin } = challengeSchema.parse(req.body);
+    const response = await createChallenge(
+      stellarAddress,
+      network,
+      req.ip,
+      resolveOrigin(req, origin),
+    );
     res.json(response);
   } catch (error) {
     if (error instanceof z.ZodError) {
@@ -58,7 +68,7 @@ export async function verifyController(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const { stellarAddress, signature, challenge, network } =
+    const { stellarAddress, signature, challenge, network, origin } =
       verifySchema.parse(req.body);
     const tokens = await verifyChallenge(
       stellarAddress,
@@ -67,6 +77,7 @@ export async function verifyController(
       network,
       req.ip,
       getSessionMetadata(req.get("user-agent"), req.ip),
+      resolveOrigin(req, origin),
     );
 
     if (cookieModeRequested(req)) {

@@ -4,12 +4,24 @@ import { createApp } from '../../app.js';
 
 const PROFILE_UPDATE_RATE_LIMIT_MAX = 5;
 
-const { mockFindUnique, mockFindFirst, mockUpdate, mockCreate, mockRedisGet, mockRedisSetex, mockRedisDel } =
+const {
+  mockFindUnique,
+  mockFindFirst,
+  mockUpdate,
+  mockCreate,
+  mockHistoryFindFirst,
+  mockHistoryCreate,
+  mockRedisGet,
+  mockRedisSetex,
+  mockRedisDel,
+} =
   vi.hoisted(() => ({
     mockFindUnique: vi.fn(),
     mockFindFirst: vi.fn(),
     mockUpdate: vi.fn(),
     mockCreate: vi.fn(),
+    mockHistoryFindFirst: vi.fn(),
+    mockHistoryCreate: vi.fn(),
     mockRedisGet: vi.fn(),
     mockRedisSetex: vi.fn(),
     mockRedisDel: vi.fn(),
@@ -23,16 +35,20 @@ vi.mock('../../db/prisma.js', () => ({
       update: mockUpdate,
       create: mockCreate,
     },
+    usernameHistory: {
+      findFirst: mockHistoryFindFirst,
+      create: mockHistoryCreate,
+    },
     tip: {
       count: vi.fn().mockResolvedValue(0),
       aggregate: vi.fn().mockResolvedValue({ _sum: { amount: null } }),
     },
     $disconnect: vi.fn(),
-    prismaIncludingDeleted: {
-      user: {
-        findUnique: mockFindUnique,
-        update: mockUpdate,
-      },
+  },
+  prismaIncludingDeleted: {
+    user: {
+      findUnique: mockFindUnique,
+      update: mockUpdate,
     },
   },
 }));
@@ -62,14 +78,17 @@ vi.mock('jsonwebtoken', () => ({
   })),
 }));
 
-vi.mock('node:crypto', () => ({
-  default: {
-    randomBytes: vi.fn(() => Buffer.from('abcdef1234567890abcdef1234567890')),
-    randomUUID: vi.fn(() => 'test-uuid-1234'),
-  },
-  randomBytes: vi.fn(() => Buffer.from('abcdef1234567890abcdef1234567890')),
-  randomUUID: vi.fn(() => 'test-uuid-1234'),
-}));
+vi.mock('node:crypto', async () => {
+  const actual = await vi.importActual<typeof import('node:crypto')>('node:crypto');
+  const randomBytes = vi.fn(() => Buffer.from('abcdef1234567890abcdef1234567890'));
+  const randomUUID = vi.fn(() => 'test-uuid-1234');
+  return {
+    ...actual,
+    default: { ...actual.default, randomBytes, randomUUID },
+    randomBytes,
+    randomUUID,
+  };
+});
 
 const validAddress = 'GF5YV3FQRHRMA7IQWCZKGRRJ5P7CEPIVBQLM4X2FEHS2IU57KF3U4CLN';
 const authHeader = 'Bearer mock-token';
@@ -222,6 +241,34 @@ describe('GET /api/v1/profiles/by-username/:username', () => {
     expect(res.body.data.creditScore).toBe(850);
     expect(res.body.data.creditTier).toBe('Platinum');
   });
+
+  it('returns a permanent redirect for a recently released username', async () => {
+    mockFindUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(makeUser({ username: 'newname' }));
+    mockHistoryFindFirst.mockResolvedValueOnce({
+      username: 'oldname',
+      userId: 'user-1',
+      changedAt: new Date('2026-12-01T00:00:00Z'),
+    });
+
+    const app = createApp();
+    const res = await request(app).get('/api/v1/profiles/by-username/oldname');
+
+    expect(res.status).toBe(301);
+    expect(res.headers.location).toBe('/api/v1/profiles/by-username/newname');
+    expect(res.body.data).toMatchObject({
+      redirected: true,
+      fromUsername: 'oldname',
+      toUsername: 'newname',
+      redirectTo: { username: 'newname' },
+    });
+    expect(mockHistoryFindFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        reservedUntil: expect.objectContaining({ gt: expect.any(Date) }),
+      }),
+    }));
+  });
 });
 
 describe('PATCH /api/v1/profiles/reactivate', () => {
@@ -342,6 +389,17 @@ describe('GET /api/v1/profiles/check-username', () => {
     expect(res.body.data).toEqual({ available: false });
   });
 
+  it('returns available=false for a recently released username', async () => {
+    mockFindFirst.mockResolvedValue(null);
+    mockHistoryFindFirst.mockResolvedValueOnce({ id: 'history-1' });
+
+    const app = createApp();
+    const res = await request(app).get('/api/v1/profiles/check-username?username=oldname');
+
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({ available: false });
+  });
+
   it('keeps a deleted username reserved', async () => {
     mockFindFirst.mockResolvedValue(makeUser({ username: 'testuser', deletedAt: new Date() }));
 
@@ -409,11 +467,33 @@ describe('PATCH /api/v1/profiles/me', () => {
       .send({ username: 'newname' });
     expect(res.status).toBe(200);
     expect(res.body.data.username).toBe('newname');
+    expect(mockHistoryCreate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        username: 'oldname',
+        userId: 'user-1',
+        reservedUntil: expect.any(Date),
+      }),
+    }));
+  });
+
+  it('rejects a username that is still in its 30-day reservation window', async () => {
+    mockFindUnique.mockResolvedValueOnce({ ...activeUser, username: 'currentname' });
+    mockFindFirst.mockResolvedValueOnce(null);
+    mockHistoryFindFirst.mockResolvedValueOnce({ id: 'history-1' });
+
+    const app = createApp();
+    const res = await request(app)
+      .patch('/api/v1/profiles/me')
+      .set('Authorization', authHeader)
+      .send({ username: 'oldname' });
+
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toContain('reserved');
   });
 
   it('returns 409 when the new username is already taken', async () => {
     mockFindUnique.mockResolvedValueOnce(activeUser);
-    mockFindUnique.mockResolvedValueOnce({ id: 'user-2', username: 'newname' });
+    mockFindFirst.mockResolvedValueOnce({ id: 'user-2', username: 'newname' });
 
     const app = createApp();
     const res = await request(app)

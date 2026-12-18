@@ -3,8 +3,10 @@
 #![cfg(test)]
 
 use soroban_sdk::{
-    testutils::Address as _, testutils::Ledger as _, token, Address, Env, Map, String, Symbol,
+    testutils::{Address as _, Events, Ledger as _}, token, Address, Env, Map, String, Symbol,
 };
+
+use std::vec::Vec;
 
 use crate::credit::calculate_credit_score;
 use crate::storage::{DataKey, ExtendedDataKey};
@@ -23,6 +25,7 @@ fn setup_env() -> (
 ) {
     let env = Env::default();
     env.mock_all_auths();
+    env.budget().reset_unlimited();
 
     let contract_id = env.register_contract(None, TipzContract);
     let client = TipzContractClient::new(&env, &contract_id);
@@ -55,6 +58,7 @@ fn setup_env() -> (
         balance: 0,
         registered_at: now,
         updated_at: now,
+        last_active_at: now,
         verification: VerificationStatus {
             is_verified: false,
             verification_type: VerificationType::Unverified,
@@ -90,7 +94,7 @@ fn send_daily_tip(
     env.ledger().set_timestamp(timestamp);
     let message = String::from_str(env, "keep it up");
     let amount: i128 = 50_000_000;
-    client.send_tip(tipper, creator, &amount, &message, &false, &false);
+    client.send_tip(tipper, creator, &amount, &message, &false, &false, &None, &None);
 }
 
 #[test]
@@ -163,9 +167,9 @@ fn test_milestone_7_days() {
         let milestone_events: Vec<_> = events
             .iter()
             .filter(|e| {
-                e.0.topics.len() >= 2
-                    && soroban_sdk::symbol_short!("streak").to_val().shallow_eq(&e.0.topics[0])
-                    && soroban_sdk::symbol_short!("milestone").to_val().shallow_eq(&e.0.topics[1])
+                e.1.len() >= 2
+                    && soroban_sdk::symbol_short!("streak").to_val().shallow_eq(&e.1.get(0).unwrap())
+                    && soroban_sdk::symbol_short!("milestone").to_val().shallow_eq(&e.1.get(1).unwrap())
             })
             .collect();
         assert!(!milestone_events.is_empty(), "milestone event should be emitted");
@@ -190,9 +194,9 @@ fn test_milestone_30_days() {
         let milestone_events: Vec<_> = events
             .iter()
             .filter(|e| {
-                e.0.topics.len() >= 2
-                    && soroban_sdk::symbol_short!("streak").to_val().shallow_eq(&e.0.topics[0])
-                    && soroban_sdk::symbol_short!("milestone").to_val().shallow_eq(&e.0.topics[1])
+                e.1.len() >= 2
+                    && soroban_sdk::symbol_short!("streak").to_val().shallow_eq(&e.1.get(0).unwrap())
+                    && soroban_sdk::symbol_short!("milestone").to_val().shallow_eq(&e.1.get(1).unwrap())
             })
             .collect();
         assert!(milestone_events.len() >= 2, "should have 7-day and 30-day milestones");
@@ -217,9 +221,9 @@ fn test_milestone_100_days() {
         let milestone_events: Vec<_> = events
             .iter()
             .filter(|e| {
-                e.0.topics.len() >= 2
-                    && soroban_sdk::symbol_short!("streak").to_val().shallow_eq(&e.0.topics[0])
-                    && soroban_sdk::symbol_short!("milestone").to_val().shallow_eq(&e.0.topics[1])
+                e.1.len() >= 2
+                    && soroban_sdk::symbol_short!("streak").to_val().shallow_eq(&e.1.get(0).unwrap())
+                    && soroban_sdk::symbol_short!("milestone").to_val().shallow_eq(&e.1.get(1).unwrap())
             })
             .collect();
         assert!(milestone_events.len() >= 3, "should have 7, 30, and 100-day milestones");
@@ -245,14 +249,63 @@ fn test_streak_breaks_after_gap() {
     assert_eq!(streak_after_break.current, 1);
     assert_eq!(streak_after_break.longest, 7);
 
-    // Resume for another 7 days
-    for day in 10..17 {
+    // Resume for another 6 days (day 9 started the new streak)
+    for day in 10..16 {
         send_daily_tip(&env, &client, &tipper, &creator, day);
     }
 
     let streak_after_resume = client.get_streak(&tipper, &creator);
     assert_eq!(streak_after_resume.current, 7);
     assert_eq!(streak_after_resume.longest, 7); // Longest doesn't change
+}
+
+#[test]
+fn test_streak_reset_event_emitted() {
+    let (env, client, contract_id, tipper, creator, _sac) = setup_env();
+
+    // Build up a 7-day streak, then break it with a gap.
+    for day in 0..7 {
+        send_daily_tip(&env, &client, &tipper, &creator, day);
+    }
+    send_daily_tip(&env, &client, &tipper, &creator, 9);
+
+    let streak = client.get_streak(&tipper, &creator);
+    assert_eq!(streak.current, 1);
+    assert_eq!(streak.longest, 7);
+
+    env.as_contract(&contract_id, || {
+        let events = env.events().all();
+        let reset_events: Vec<_> = events
+            .iter()
+            .filter(|e| {
+                e.1.len() >= 2
+                    && soroban_sdk::symbol_short!("streak").to_val().shallow_eq(&e.1.get(0).unwrap())
+                    && soroban_sdk::symbol_short!("reset").to_val().shallow_eq(&e.1.get(1).unwrap())
+            })
+            .collect();
+        assert_eq!(reset_events.len(), 1, "exactly one streak reset event should be emitted");
+    });
+}
+
+#[test]
+fn test_streak_reset_not_emitted_on_first_tip() {
+    let (env, client, contract_id, tipper, creator, _sac) = setup_env();
+
+    // A supporter's very first tip has no prior streak to break.
+    send_daily_tip(&env, &client, &tipper, &creator, 0);
+
+    env.as_contract(&contract_id, || {
+        let events = env.events().all();
+        let reset_events: Vec<_> = events
+            .iter()
+            .filter(|e| {
+                e.1.len() >= 2
+                    && soroban_sdk::symbol_short!("streak").to_val().shallow_eq(&e.1.get(0).unwrap())
+                    && soroban_sdk::symbol_short!("reset").to_val().shallow_eq(&e.1.get(1).unwrap())
+            })
+            .collect();
+        assert!(reset_events.is_empty(), "no reset event on the first-ever tip");
+    });
 }
 
 #[test]
@@ -273,9 +326,9 @@ fn test_milestone_365_days() {
         let milestone_events: Vec<_> = events
             .iter()
             .filter(|e| {
-                e.0.topics.len() >= 2
-                    && soroban_sdk::symbol_short!("streak").to_val().shallow_eq(&e.0.topics[0])
-                    && soroban_sdk::symbol_short!("milestone").to_val().shallow_eq(&e.0.topics[1])
+                e.1.len() >= 2
+                    && soroban_sdk::symbol_short!("streak").to_val().shallow_eq(&e.1.get(0).unwrap())
+                    && soroban_sdk::symbol_short!("milestone").to_val().shallow_eq(&e.1.get(1).unwrap())
             })
             .collect();
         // Should have milestones for 7, 30, 100, 365

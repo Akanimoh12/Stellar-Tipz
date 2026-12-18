@@ -9,7 +9,11 @@ import {
 import type {
   UpdateProfileRequest,
 } from "./profiles.types.js";
-import type { ProfileResponseDto, PaginatedProfilesDto } from "./profiles.dto.js";
+import type {
+  ProfileResponseDto,
+  PaginatedProfilesDto,
+  UsernameRedirectDto,
+} from "./profiles.dto.js";
 import { serializeProfile } from "./profiles.serializer.js";
 import { invalidateCreatorSearch } from "../search/search.cache.js";
 
@@ -80,7 +84,7 @@ export async function getProfileById(userId: string): Promise<ProfileResponseDto
  */
 export async function getProfileByUsername(
   username: string,
-): Promise<ProfileResponseDto> {
+): Promise<ProfileResponseDto | UsernameRedirectDto> {
   const user = await prisma.user.findUnique({
     where: { username },
     select: {
@@ -103,6 +107,36 @@ export async function getProfileByUsername(
   });
 
   if (!user || user.deletedAt !== null) {
+    const usernameHistory = (prisma as unknown as {
+      usernameHistory?: {
+        findFirst: (args: unknown) => Promise<{
+          username: string;
+          userId: string;
+          changedAt: Date;
+        } | null>;
+      };
+    }).usernameHistory;
+
+    const historicalName = await usernameHistory?.findFirst({
+      where: {
+        username: { equals: username, mode: "insensitive" },
+        reservedUntil: { gt: new Date() },
+      },
+      orderBy: { changedAt: "desc" },
+      select: { username: true, userId: true, changedAt: true },
+    });
+
+    if (historicalName) {
+      const redirectTo = await getProfileById(historicalName.userId);
+      return {
+        redirected: true,
+        fromUsername: historicalName.username,
+        toUsername: redirectTo.username ?? "",
+        redirectTo,
+        changedAt: historicalName.changedAt.toISOString(),
+      };
+    }
+
     throw new NotFoundError("Profile not found");
   }
 
@@ -175,18 +209,57 @@ export async function updateProfile(
     throw new NotFoundError("Profile not found");
   }
 
-  // Check if username is already taken
-  if (data.username) {
+  // Check if username is already taken or temporarily reserved after a rename.
+  if (data.username && data.username.toLowerCase() !== user.username?.toLowerCase()) {
     const existingUser = await prisma.user.findFirst({
-      where: { username: data.username, deletedAt: null },
+      where: {
+        username: { equals: data.username, mode: "insensitive" },
+        deletedAt: null,
+      },
     });
 
     if (existingUser && existingUser.id !== userId) {
       throw new ConflictError("Username already taken");
     }
+
+    const usernameHistory = (prisma as unknown as {
+      usernameHistory?: {
+        findFirst: (args: unknown) => Promise<unknown>;
+      };
+    }).usernameHistory;
+    const reserved = await usernameHistory?.findFirst({
+      where: {
+        username: { equals: data.username, mode: "insensitive" },
+        reservedUntil: { gt: new Date() },
+        userId: { not: userId },
+      },
+      select: { id: true },
+    });
+    if (reserved) {
+      throw new ConflictError("Username is reserved after a recent change");
+    }
   }
 
   try {
+    if (
+      data.username &&
+      data.username.toLowerCase() !== user.username?.toLowerCase()
+    ) {
+      const usernameHistory = (prisma as unknown as {
+        usernameHistory?: { create: (args: unknown) => Promise<unknown> };
+      }).usernameHistory;
+      if (usernameHistory && user.username) {
+        const changedAt = new Date();
+        await usernameHistory.create({
+          data: {
+            username: user.username,
+            userId,
+            changedAt,
+            reservedUntil: new Date(changedAt.getTime() + 30 * 24 * 60 * 60 * 1000),
+          },
+        });
+      }
+    }
     const updatedUser = await prisma.user.update({
       where: { id: userId },
       data,
@@ -306,7 +379,19 @@ export async function checkUsernameAvailability(username: string): Promise<{ ava
       deletedAt: null,
     },
   });
-  return { available: !user };
+  const usernameHistory = (prisma as unknown as {
+    usernameHistory?: {
+      findFirst: (args: unknown) => Promise<unknown>;
+    };
+  }).usernameHistory;
+  const reserved = await usernameHistory?.findFirst({
+    where: {
+      username: { equals: username, mode: "insensitive" },
+      reservedUntil: { gt: new Date() },
+    },
+    select: { id: true },
+  });
+  return { available: !user && !reserved };
 }
 
 export async function reactivateProfile(userId: string): Promise<ProfileResponseDto> {

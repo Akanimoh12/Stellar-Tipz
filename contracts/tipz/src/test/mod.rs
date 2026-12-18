@@ -3,6 +3,7 @@
 mod test_admin_audit;
 mod test_circuit_breaker;
 mod test_nonstandard_tokens;
+mod test_solvency;
 mod test_credit_vectors;
 mod test_emergency_withdraw;
 mod test_entrypoint_fuzz;
@@ -37,3 +38,4 @@ mod test_credit_recompute;
 mod test_oracle;
 mod test_budget_regression;
 mod test_reserved_usernames;
+mod test_event_catalogue_snapshot;

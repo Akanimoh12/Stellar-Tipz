@@ -88,7 +88,7 @@ fn find_insertion_index(entries: &Vec<LeaderboardEntry>, amount: i128) -> u32 {
 ///    that ranks beyond [`MAX_LEADERBOARD_SIZE`] is dropped outright.
 /// 4. **Evict** the now-lowest entry if the insert pushed the list over the
 ///    cap, keeping exactly the top `MAX_LEADERBOARD_SIZE`.
-fn update_entries(entries: &mut Vec<LeaderboardEntry>, profile: &Profile, amount: i128) {
+pub(crate) fn update_entries(entries: &mut Vec<LeaderboardEntry>, profile: &Profile, amount: i128) {
     // Step 0 — trim any pre-existing oversized list to the cap.
     while entries.len() > MAX_LEADERBOARD_SIZE {
         entries.pop_back();
@@ -128,6 +128,10 @@ fn update_entries(entries: &mut Vec<LeaderboardEntry>, profile: &Profile, amount
 
 // ── public API ────────────────────────────────────────────────────────────────
 
+/// This path cannot fail or panic (#1873): the leaderboard helpers use no
+/// `unwrap`/`expect` and return `()`, so a leaderboard update can never abort
+/// the tip that triggered it.
+///
 /// Refresh all three leaderboards (all-time, monthly, weekly) after `profile`
 /// has received a tip of `amount`.
 ///
@@ -337,6 +341,7 @@ mod tests {
             balance: 0,
             registered_at: now,
             updated_at: now,
+            last_active_at: now,
             verification: crate::types::VerificationStatus::default(),
             domain: String::from_str(env, ""),
             domain_verified: false,

@@ -10,9 +10,14 @@ export const tipsRouter = Router();
 tipsRouter.get('/', deprecatedOffsetPagination, tipsController.getTips);
 tipsRouter.post('/', tipsController.record);
 tipsRouter.post('/prepare', tipsController.prepare);
+tipsRouter.get('/by-tx/:hash', tipsController.getByTxHash);
 tipsRouter.get('/:id', tipsController.getById);
 tipsRouter.get('/:txHash/receipt', requireAuth, tipsController.getReceipt);
 tipsRouter.patch('/:txHash/confirm', tipsController.confirm);
+
+/** Mounted under `${API_BASE_PATH}/creators` - creator-scoped tip views. */
+export const creatorTipsRouter = Router();
+creatorTipsRouter.get('/:id/top-supporters', tipsController.getTopSupporters);
 
 /** Mounted under `${API_BASE_PATH}/profiles` — tips received by a profile. */
 export const profileTipsRouter = Router();
@@ -54,6 +59,37 @@ const paginationParameters = [
   },
 ];
 
+const filterParameters = [
+  {
+    name: 'minAmount',
+    in: 'query',
+    required: false,
+    schema: { type: 'string', pattern: '^\\d+$' },
+    description: 'Minimum tip amount in stroops (inclusive)',
+  },
+  {
+    name: 'maxAmount',
+    in: 'query',
+    required: false,
+    schema: { type: 'string', pattern: '^\\d+$' },
+    description: 'Maximum tip amount in stroops (inclusive)',
+  },
+  {
+    name: 'from',
+    in: 'query',
+    required: false,
+    schema: { type: 'string', format: 'date-time' },
+    description: 'Only tips created at or after this ISO 8601 timestamp',
+  },
+  {
+    name: 'to',
+    in: 'query',
+    required: false,
+    schema: { type: 'string', format: 'date-time' },
+    description: 'Only tips created at or before this ISO 8601 timestamp',
+  },
+];
+
 const tipResponseSchema = {
   type: 'object',
   properties: {
@@ -71,13 +107,47 @@ const tipResponseSchema = {
 };
 
 mergeOpenApiPaths({
+  [`${base}/by-tx/{hash}`]: {
+    get: {
+      tags: ['Tips'],
+      summary: 'Get a tip by transaction hash',
+      description:
+        'Public lookup for the receipt page. Returns `{ indexed: true, status, tip }`; a pending transaction reports `status: PENDING`. The sender is blank for anonymous tips.',
+      parameters: [
+        { name: 'hash', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{64}$' } },
+      ],
+      responses: {
+        '200': { description: 'Tip found' },
+        '400': { description: 'Malformed transaction hash' },
+        '404': { description: 'Unknown or not yet indexed; `error.details.indexed` is false' },
+      },
+    },
+  },
+  [`${env.API_BASE_PATH}/creators/{id}/top-supporters`]: {
+    get: {
+      tags: ['Tips'],
+      summary: 'Top supporters of a creator',
+      description: 'Ranked by confirmed tip volume. Anonymous tippers are masked. Cached for 5 minutes.',
+      parameters: [
+        { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+        { name: 'period', in: 'query', required: false, schema: { type: 'string', enum: ['WEEKLY', 'MONTHLY', 'ALL_TIME'], default: 'ALL_TIME' } },
+        { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 10 } },
+      ],
+      responses: {
+        '200': { description: 'Ranked supporters' },
+        '400': { description: 'Validation error' },
+        '404': { description: 'Creator not found' },
+      },
+    },
+  },
   [`${base}`]: {
     get: {
       tags: ['Tips'],
       summary: 'List tips with optional filtering',
-      description: 'Returns a cursor-paginated list of tips. Optionally filter by address and direction (sent/received). Use aggregate=creator to get tip totals per creator.',
+      description: 'Returns a cursor-paginated list of tips. Optionally filter by address, direction, amount range (stroops) and ISO 8601 date range. Use aggregate=creator to get tip totals per creator.',
       parameters: [
         ...paginationParameters,
+        ...filterParameters,
         {
           name: 'address',
           in: 'query',
@@ -346,6 +416,7 @@ mergeOpenApiPaths({
           description: 'Profile username',
         },
         ...paginationParameters,
+        ...filterParameters,
       ],
       responses: {
         '200': {
@@ -376,7 +447,7 @@ mergeOpenApiPaths({
       tags: ['Tips'],
       summary: 'List tips sent by the authenticated user',
       security: [{ bearerAuth: [] }],
-      parameters: paginationParameters,
+      parameters: [...paginationParameters, ...filterParameters],
       responses: {
         '200': {
           description: 'Tips sent',

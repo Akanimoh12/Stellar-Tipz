@@ -9,6 +9,8 @@ import {
   listSubscriptions,
   rotateSubscriptionSecret,
   deleteSubscription,
+  sendTestPing,
+  replayDelivery,
 } from './webhooks.service.js'
 import {
   deliveryQuerySchema,
@@ -128,6 +130,36 @@ export async function getDeliveryController(req: Request, res: Response, next: N
     const { id } = deliveryIdParamSchema.parse(req.params)
     const result = await getDelivery(auth.userId, id)
     res.json({ data: result })
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      next(new BadRequestError('Invalid delivery ID', error.issues))
+    } else {
+      next(error)
+    }
+  }
+}
+
+/** POST /webhooks/:id/test — sends a signed ping and returns status + latency (#1907). */
+export async function testSubscriptionController(req: Request, res: Response, next: NextFunction) {
+  try {
+    const auth = req.auth as AuthPayload
+    const { id } = webhookSubscriptionIdParamSchema.parse(req.params)
+    res.json({ data: await sendTestPing(auth.userId, id) })
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      next(new BadRequestError('Invalid webhook subscription ID', error.issues))
+    } else {
+      next(error)
+    }
+  }
+}
+
+/** POST /webhooks/deliveries/:id/replay — queues a new attempt linked to the original (#1906). */
+export async function replayDeliveryController(req: Request, res: Response, next: NextFunction) {
+  try {
+    const auth = req.auth as AuthPayload
+    const { id } = deliveryIdParamSchema.parse(req.params)
+    res.status(202).json({ data: await replayDelivery(auth.userId, id) })
   } catch (error) {
     if (error instanceof z.ZodError) {
       next(new BadRequestError('Invalid delivery ID', error.issues))

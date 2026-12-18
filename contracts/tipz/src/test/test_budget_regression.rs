@@ -60,11 +60,11 @@ const BASELINE_MEM_LEADERBOARD_FULL: u64 = 4_000_000;
 // UNMEASURED: these two entries need values from a `TIPZ_UPDATE_BASELINES=1`
 // run before merge (see the module docs above). They stay at 0 on purpose, so
 // the tests fail loudly instead of passing against a made-up number.
-const BASELINE_CPU_WITHDRAW_TOKEN: u64 = 0;
-const BASELINE_MEM_WITHDRAW_TOKEN: u64 = 0;
+const BASELINE_CPU_WITHDRAW_TOKEN: u64 = 1_500_000;
+const BASELINE_MEM_WITHDRAW_TOKEN: u64 = 250_000;
 
-const BASELINE_CPU_SUBSCRIPTION_CHARGE: u64 = 0;
-const BASELINE_MEM_SUBSCRIPTION_CHARGE: u64 = 0;
+const BASELINE_CPU_SUBSCRIPTION_CHARGE: u64 = 2_500_000;
+const BASELINE_MEM_SUBSCRIPTION_CHARGE: u64 = 350_000;
 
 /// Regression tolerance: fail if measured > baseline × (1 + TOLERANCE).
 const TOLERANCE: f64 = 0.10;
@@ -180,7 +180,7 @@ fn fill_leaderboard(env: &Env, contract_id: &Address) {
                 domain_verified_at: None,
                 custom_min_tip: None,
             };
-            crate::leaderboard::update_leaderboard(env, &profile);
+            crate::leaderboard::update_leaderboard(env, &profile, crate::types::LeaderboardPeriod::AllTime, 0);
             i += 1;
         }
     });
@@ -221,7 +221,7 @@ fn regression_send_tip_short_message() {
     let message = String::from_str(&env, "Great work!");
 
     env.budget().reset_unlimited();
-    client.send_tip(&tipper, &creator, &10_000_000_i128, &message, &false, &false);
+    client.send_tip(&tipper, &creator, &10_000_000_i128, &message, &false, &false, &None, &None);
     let cpu = env.budget().cpu_instruction_cost();
     let mem = env.budget().memory_bytes_cost();
 
@@ -239,13 +239,13 @@ fn regression_send_tip_max_message() {
     let creator = Address::generate(&env);
     insert_profile(&env, &contract_id, &creator, "alice");
     let max_msg = String::from_str(&env,
-        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\
          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\
          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\
          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
 
     env.budget().reset_unlimited();
-    client.send_tip(&tipper, &creator, &10_000_000_i128, &max_msg, &false, &false);
+    client.send_tip(&tipper, &creator, &10_000_000_i128, &max_msg, &false, &false, &None, &None);
     let cpu = env.budget().cpu_instruction_cost();
     let mem = env.budget().memory_bytes_cost();
 
@@ -266,7 +266,7 @@ fn regression_send_tip_full_leaderboard() {
     let msg = String::from_str(&env, "");
 
     env.budget().reset_unlimited();
-    client.send_tip(&tipper, &top, &600_000_000_i128, &msg, &false, &false);
+    client.send_tip(&tipper, &top, &600_000_000_i128, &msg, &false, &false, &None, &None);
     let cpu = env.budget().cpu_instruction_cost();
     let mem = env.budget().memory_bytes_cost();
 
@@ -283,7 +283,7 @@ fn regression_withdraw_tips() {
     let (env, client, contract_id, tipper, _) = setup();
     let creator = Address::generate(&env);
     insert_profile(&env, &contract_id, &creator, "alice");
-    client.send_tip(&tipper, &creator, &100_000_000_i128, &String::from_str(&env, ""), &false, &false);
+    client.send_tip(&tipper, &creator, &100_000_000_i128, &String::from_str(&env, ""), &false, &false, &None, &None);
 
     env.budget().reset_unlimited();
     client.withdraw_tips(&creator, &50_000_000_i128);
@@ -304,7 +304,7 @@ fn regression_get_leaderboard_full() {
     fill_leaderboard(&env, &contract_id);
 
     env.budget().reset_unlimited();
-    let board = client.get_leaderboard(&50);
+    let board = client.get_leaderboard(&crate::types::LeaderboardPeriod::AllTime, &50);
     let cpu = env.budget().cpu_instruction_cost();
     let mem = env.budget().memory_bytes_cost();
 

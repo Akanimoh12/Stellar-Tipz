@@ -6,7 +6,7 @@ use soroban_sdk::contracterror;
 /// on-chain error code, so existing codes must never be reused for a different meaning.
 /// Frontend messages for each variant live in `frontend-scaffold/src/helpers/error.ts`
 /// (`CONTRACT_ERROR_CODES`) and are kept in sync by a test that parses this file.
-#[contracterror]
+#[contracterror(export = false)]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[repr(u32)]
 pub enum ContractError {
@@ -75,35 +75,9 @@ pub enum ContractError {
     /// Profile is inactive beyond the cleanup threshold
     ProfileInactive = 51,
     /// Storage limit exceeded for variable-size entry
-    StorageLimitExceeded = 52,
+    StorageLimitExceeded = 59,
     /// Username is reserved and cannot be registered
-    ReservedUsername = 53,
-}
-
-impl ContractError {
-    pub const AlreadyInitialized: Self = Self::AlreadyInit;
-    pub const AdminChangeAlreadyPending: Self = Self::AdminChangePending;
-    pub const AdminChangeTimelockNotMet: Self = Self::AdminTimelockNotMet;
-    pub const InsufficientBalance: Self = Self::LowBalance;
-    pub const ProfileDeactivated: Self = Self::Deactivated;
-    pub const ProfileNotDeactivated: Self = Self::NotDeactivated;
-    pub const BelowCreatorMinimum: Self = Self::BelowCreatorMin;
-    pub const MaxProfilesReached: Self = Self::MaxProfiles;
-    pub const RefundWindowExpired: Self = Self::RefundExpired;
-    pub const RefundAlreadyRequested: Self = Self::RefundRequested;
-    pub const RefundAlreadyProcessed: Self = Self::RefundProcessed;
-    pub const BlocklistLimitReached: Self = Self::BlocklistLimit;
-    pub const EmergencyWithdrawalNotAllowed: Self = Self::EmergencyNotAllowed;
-    pub const AdminProposalExpired: Self = Self::ProposalExpired;
-    pub const MigrationAlreadyCompleted: Self = Self::MigrationCompleted;
-    pub const MigrationDowngradeRejected: Self = Self::MigrationDowngrade;
-    pub const InvalidMigrationVersion: Self = Self::InvalidMigration;
-    pub const SubscriptionLimitReached: Self = Self::SubLimitReached;
-    pub const RefundRequestExpired: Self = Self::InvalidInput;
-    pub const MultisigRequired: Self = Self::InvalidInput;
-    pub const WdrBelowMin: Self = Self::ProposalExpired;
-    pub const WithdrawalBelowMinimum: Self = Self::WdrBelowMin;
-    pub const ProposalEpochMismatch: Self = Self::ProposalExpired;
+    ReservedUsername = 61,
     /// Admin change proposal has expired before confirmation
     AdminProposalExpired = 52,
     /// Emergency withdrawal is not permitted in the current state
@@ -118,8 +92,20 @@ impl ContractError {
     ConfigMismatch = 57,
     /// Multisig proposal was created under a different epoch
     ProposalEpochMismatch = 58,
-    /// Per-address or global storage limit reached
-    StorageLimitExceeded = 59,
     /// Token did not credit exactly the tipped amount (fee-on-transfer or rebasing token)
     NonStandardToken = 60,
+    /// Oracle price is older than the configured maximum age.
+    StalePrice = 62,
+}
+
+impl ContractError {
+    pub const AdminChangeAlreadyPending: Self = Self::AdminChangePending;
+    pub const AdminChangeTimelockNotMet: Self = Self::AdminTimelockNotMet;
+    pub const EmergencyWithdrawalNotAllowed: Self = Self::EmergencyNotAllowed;
+    pub const AdminProposalExpired: Self = Self::ProposalExpired;
+    pub const MigrationAlreadyCompleted: Self = Self::MigrationCompleted;
+    pub const Unauthorized: Self = Self::NotAuthorized;
+    pub const MultisigRequired: Self = Self::InvalidInput;
+    pub const WdrBelowMin: Self = Self::ProposalExpired;
+    pub const WithdrawalBelowMinimum: Self = Self::WdrBelowMin;
 }

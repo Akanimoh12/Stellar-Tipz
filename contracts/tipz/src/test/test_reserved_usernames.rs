@@ -45,14 +45,19 @@ fn try_register(
     username: &str,
 ) -> Result<crate::types::Profile, crate::errors::ContractError> {
     let caller = Address::generate(env);
-    client.try_register_profile(
+    match client.try_register_profile(
         &caller,
         &String::from_str(env, username),
         &String::from_str(env, "Display Name"),
         &String::from_str(env, ""),
         &String::from_str(env, ""),
         &String::from_str(env, ""),
-    )
+    ) {
+        Ok(Ok(profile)) => Ok(profile),
+        Ok(Err(_)) => Err(ContractError::InvalidInput),
+        Err(Ok(err)) => Err(err),
+        Err(_) => Err(ContractError::InvalidInput),
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -495,5 +500,5 @@ fn all_reserved_names_are_rejected_at_registration() {
 /// Verify that the ReservedUsername error has the expected discriminant (53).
 #[test]
 fn reserved_username_error_discriminant() {
-    assert_eq!(ContractError::ReservedUsername as u32, 53);
+    assert_eq!(ContractError::ReservedUsername as u32, 61);
 }

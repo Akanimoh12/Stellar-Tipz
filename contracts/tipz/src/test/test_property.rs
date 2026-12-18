@@ -10,6 +10,7 @@
 #![cfg(test)]
 
 use proptest::prelude::*;
+use std::{format, vec::Vec};
 use soroban_sdk::{
     testutils::Address as _, Address, Env, Map, String as SorobanString, Symbol,
 };
@@ -47,6 +48,7 @@ fn build_profile(
         balance: 0,
         registered_at,
         updated_at: registered_at,
+        last_active_at: registered_at,
         verification: VerificationStatus {
             is_verified: false,
             verification_type: VerificationType::Unverified,
@@ -171,7 +173,7 @@ proptest! {
         let env = Env::default();
         let owner = Address::generate(&env);
         let registered_at = 1_700_000_000_u64;
-        let now = registered_at + age_days * 86_400;
+        let now = registered_at.saturating_add(age_days.saturating_mul(86_400));
         let profile = build_profile(&env, owner, tips, followers, engagement, registered_at);
         let score = calculate_credit_score(&profile, now);
         prop_assert!(score <= MAX_SCORE, "score {} > MAX_SCORE", score);
@@ -252,7 +254,7 @@ proptest! {
         let owner = Address::generate(&env);
 
         let registered_at = 1_700_000_000_u64;
-        let now = registered_at + age_days * 86_400;
+        let now = registered_at.saturating_add(age_days.saturating_mul(86_400));
 
         let profile = build_profile(&env, owner, tips, followers, engagement, registered_at);
         let score = calculate_credit_score(&profile, now);
@@ -361,7 +363,7 @@ proptest! {
 
             // Verify order is preserved
             for (i, addr) in addresses.iter().enumerate() {
-                prop_assert_eq!(entries.get(i as u32).unwrap().address, *addr,
+                assert_eq!(entries.get(i as u32).unwrap().address, *addr,
                     "leaderboard order not preserved at index {}", i);
             }
         });
@@ -415,6 +417,7 @@ proptest! {
                 balance: 0,
                 registered_at: 1_700_000_000,
                 updated_at: 1_700_000_000,
+                last_active_at: 1_700_000_000,
                 verification: VerificationStatus {
                     is_verified: false,
                     verification_type: VerificationType::Unverified,
@@ -431,7 +434,7 @@ proptest! {
             crate::leaderboard::update_entries(&mut entries, &new_profile, new_amount);
 
             // Verify size is capped
-            prop_assert!(
+            assert!(
                 entries.len() <= max_size as u32,
                 "leaderboard exceeded max size: {} > {}",
                 entries.len(),
@@ -440,7 +443,7 @@ proptest! {
 
             // Verify descending order
             for i in 1..entries.len() {
-                prop_assert!(
+                assert!(
                     entries.get(i - 1).unwrap().amount >= entries.get(i).unwrap().amount,
                     "leaderboard not in descending order at index {}",
                     i
@@ -487,6 +490,7 @@ proptest! {
                         balance: 0,
                         registered_at: 1_700_000_000 + i as u64,
                         updated_at: 1_700_000_000 + i as u64,
+                        last_active_at: 1_700_000_000 + i as u64,
                         verification: VerificationStatus {
                             is_verified: false,
                             verification_type: VerificationType::Unverified,
@@ -526,6 +530,7 @@ proptest! {
                         balance: 0,
                         registered_at: 1_700_000_000 + i as u64,
                         updated_at: 1_700_000_000 + i as u64,
+                        last_active_at: 1_700_000_000 + i as u64,
                         verification: VerificationStatus {
                             is_verified: false,
                             verification_type: VerificationType::Unverified,

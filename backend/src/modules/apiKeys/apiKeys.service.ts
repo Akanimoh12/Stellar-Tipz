@@ -1,4 +1,4 @@
-import { randomBytes, createHash } from "crypto";
+import { randomBytes, createHash, timingSafeEqual } from "crypto";
 import { prisma } from "../../db/prisma.js";
 import { logger } from "../../common/utils/logger.js";
 import {
@@ -14,17 +14,63 @@ import type {
 } from "./apiKeys.types.js";
 import type { CreateApiKeyInput, RotateApiKeyInput } from "./apiKeys.schema.js";
 
-function hashApiKeySecret(secret: string): string {
-  return createHash("sha256").update(secret).digest("hex");
+const API_KEY_PREFIX_MARKER = "tkz_";
+const API_KEY_PREFIX_LENGTH = 12;
+
+/**
+ * Hash a secret with a key-specific salt. Omitting the salt keeps verification
+ * working for keys created before per-key salting (legacy unsalted SHA-256).
+ */
+export function hashApiKeySecret(secret: string, salt?: string): string {
+  return createHash("sha256")
+    .update(salt ? `${salt}:${secret}` : secret)
+    .digest("hex");
+}
+
+/** Only this short identifier is ever stored/returned in plaintext. */
+export function apiKeyPrefix(secret: string): string {
+  return `${API_KEY_PREFIX_MARKER}${secret.slice(0, API_KEY_PREFIX_LENGTH)}`;
 }
 
 function generateApiKeySecret(): string {
   return randomBytes(32).toString("hex");
 }
 
+/** Creates fresh secret material; the secret is returned to the caller only once. */
+function generateApiKeyMaterial(): {
+  secret: string;
+  salt: string;
+  prefix: string;
+  hashedKey: string;
+} {
+  const secret = generateApiKeySecret();
+  const salt = randomBytes(16).toString("hex");
+  return {
+    secret,
+    salt,
+    prefix: apiKeyPrefix(secret),
+    hashedKey: hashApiKeySecret(secret, salt),
+  };
+}
+
+/** Constant-time hash comparison, including for mismatched lengths. */
+function safeHashCompare(expected: string | null | undefined, actual: string): boolean {
+  const candidate = typeof expected === "string" ? expected : "";
+  if (candidate.length !== actual.length) {
+    timingSafeEqual(Buffer.from(actual), Buffer.from(actual));
+    return false;
+  }
+  return timingSafeEqual(Buffer.from(candidate), Buffer.from(actual));
+}
+
 type ApiKeyRow = {
   id: string;
   scopes: string[];
+  prefix?: string | null;
+  salt?: string | null;
+  previousHashedKey?: string | null;
+  previousSalt?: string | null;
+  previousPrefix?: string | null;
   expiresAt?: Date | null;
   lastUsedAt?: Date | null;
   lastUsedIp?: string | null;
@@ -33,7 +79,19 @@ type ApiKeyRow = {
   updatedAt: Date;
 };
 
-export { hashApiKeySecret };
+function toApiKeyResponse(key: ApiKeyRow): ApiKeyResponse {
+  return {
+    id: key.id,
+    scopes: key.scopes,
+    prefix: key.prefix ?? undefined,
+    expiresAt: key.expiresAt?.toISOString(),
+    lastUsedAt: key.lastUsedAt?.toISOString(),
+    lastUsedIp: key.lastUsedIp ?? undefined,
+    usageCount: key.usageCount ?? 0,
+    createdAt: key.createdAt.toISOString(),
+    updatedAt: key.updatedAt.toISOString(),
+  };
+}
 
 export async function createApiKey(
   userId: string,
@@ -41,14 +99,14 @@ export async function createApiKey(
 ): Promise<CreateApiKeyResponse> {
   logger.info({ userId, scopes: input.scopes }, "Creating API key");
 
-  const secret = generateApiKeySecret();
-  const hashedKey = hashApiKeySecret(secret);
-
+  const { secret, salt, prefix, hashedKey } = generateApiKeyMaterial();
   const expiresAt = input.expiresAt ? new Date(input.expiresAt) : undefined;
 
   const apiKey = await prisma.apiKey.create({
     data: {
       hashedKey,
+      salt,
+      prefix,
       scopes: input.scopes,
       expiresAt,
       createdById: userId,
@@ -57,17 +115,7 @@ export async function createApiKey(
 
   logger.info({ apiKeyId: apiKey.id, userId }, "API key created");
 
-  return {
-    id: apiKey.id,
-    scopes: apiKey.scopes,
-    expiresAt: apiKey.expiresAt?.toISOString(),
-    lastUsedAt: apiKey.lastUsedAt?.toISOString(),
-    lastUsedIp: (apiKey as ApiKeyRow).lastUsedIp ?? undefined,
-    usageCount: (apiKey as ApiKeyRow).usageCount ?? 0,
-    createdAt: apiKey.createdAt.toISOString(),
-    updatedAt: apiKey.updatedAt.toISOString(),
-    secret,
-  };
+  return { ...toApiKeyResponse(apiKey as ApiKeyRow), secret };
 }
 
 export async function listApiKeys(userId: string): Promise<ApiKeyResponse[]> {
@@ -78,16 +126,7 @@ export async function listApiKeys(userId: string): Promise<ApiKeyResponse[]> {
     orderBy: { createdAt: "desc" },
   });
 
-  return apiKeys.map((key: ApiKeyRow) => ({
-    id: key.id,
-    scopes: key.scopes,
-    expiresAt: key.expiresAt?.toISOString(),
-    lastUsedAt: key.lastUsedAt?.toISOString(),
-    lastUsedIp: key.lastUsedIp ?? undefined,
-    usageCount: key.usageCount ?? 0,
-    createdAt: key.createdAt.toISOString(),
-    updatedAt: key.updatedAt.toISOString(),
-  }));
+  return apiKeys.map((key) => toApiKeyResponse(key as ApiKeyRow));
 }
 
 export async function getApiKeyById(
@@ -104,16 +143,7 @@ export async function getApiKeyById(
     throw new ForbiddenError("You can only access your own API keys");
   }
 
-  return {
-    id: apiKey.id,
-    scopes: apiKey.scopes,
-    expiresAt: apiKey.expiresAt?.toISOString(),
-    lastUsedAt: apiKey.lastUsedAt?.toISOString(),
-    lastUsedIp: (apiKey as ApiKeyRow).lastUsedIp ?? undefined,
-    usageCount: (apiKey as ApiKeyRow).usageCount ?? 0,
-    createdAt: apiKey.createdAt.toISOString(),
-    updatedAt: apiKey.updatedAt.toISOString(),
-  };
+  return toApiKeyResponse(apiKey as ApiKeyRow);
 }
 
 export async function rotateApiKey(
@@ -138,14 +168,17 @@ export async function rotateApiKey(
     Date.now() + gracePeriodMinutes * 60 * 1000,
   );
 
-  const newSecret = generateApiKeySecret();
-  const newHashedKey = hashApiKeySecret(newSecret);
+  const { secret, salt, prefix, hashedKey } = generateApiKeyMaterial();
 
   const rotated = await prisma.apiKey.update({
     where: { id },
     data: {
-      hashedKey: newHashedKey,
+      hashedKey,
+      salt,
+      prefix,
       previousHashedKey: existing.hashedKey,
+      previousSalt: existing.salt ?? null,
+      previousPrefix: existing.prefix ?? null,
       previousGraceExpiresAt: graceExpiresAt,
     },
   });
@@ -158,7 +191,8 @@ export async function rotateApiKey(
   return {
     id: rotated.id,
     scopes: rotated.scopes,
-    secret: newSecret,
+    prefix,
+    secret,
     graceExpiresAt: graceExpiresAt.toISOString(),
     createdAt: rotated.createdAt.toISOString(),
   };
@@ -187,34 +221,62 @@ export async function verifyApiKey(
   secret: string,
   options: VerifyApiKeyOptions = {},
 ): Promise<ApiKeyResponse> {
-  const hashedSecret = hashApiKeySecret(secret);
   const now = new Date();
+  const prefix = apiKeyPrefix(secret);
+  const expiryFilter = {
+    deletedAt: null,
+    OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+  };
 
-  let apiKey = await prisma.apiKey.findFirst({
-    where: {
-      hashedKey: hashedSecret,
-      deletedAt: null,
-      OR: [
-        { expiresAt: null },
-        { expiresAt: { gt: now } },
-      ],
-    },
+  let apiKey: ApiKeyRow | null = null;
+
+  // Look up by the short, non-secret prefix, then compare hashes in constant
+  // time. Never query by a hash derived from user input.
+  const current = await prisma.apiKey.findFirst({
+    where: { prefix, ...expiryFilter },
     orderBy: { createdAt: "desc" },
   });
+  if (
+    current &&
+    safeHashCompare(
+      hashApiKeySecret(secret, (current as ApiKeyRow).salt ?? undefined),
+      current.hashedKey,
+    )
+  ) {
+    apiKey = current as ApiKeyRow;
+  }
 
   if (!apiKey) {
-    apiKey = await prisma.apiKey.findFirst({
+    const previous = await prisma.apiKey.findFirst({
       where: {
-        previousHashedKey: hashedSecret,
+        previousPrefix: prefix,
         previousGraceExpiresAt: { gt: now },
-        deletedAt: null,
-        OR: [
-          { expiresAt: null },
-          { expiresAt: { gt: now } },
-        ],
+        ...expiryFilter,
       },
       orderBy: { createdAt: "desc" },
     });
+    if (
+      previous &&
+      safeHashCompare(
+        hashApiKeySecret(secret, (previous as ApiKeyRow).previousSalt ?? undefined),
+        previous.previousHashedKey,
+      )
+    ) {
+      apiKey = previous as ApiKeyRow;
+    }
+  }
+
+  if (!apiKey) {
+    // Legacy rows predate prefix/salt; they are verified by the old unsalted
+    // hash until the key is rotated, so the migration is non-breaking.
+    const legacyHash = hashApiKeySecret(secret);
+    const legacy = await prisma.apiKey.findFirst({
+      where: { hashedKey: legacyHash, ...expiryFilter },
+      orderBy: { createdAt: "desc" },
+    });
+    if (legacy && safeHashCompare(legacyHash, legacy.hashedKey)) {
+      apiKey = legacy as ApiKeyRow;
+    }
   }
 
   if (!apiKey) {
@@ -236,7 +298,7 @@ export async function verifyApiKey(
 
   const nextUsageCount =
     (updated as ApiKeyRow | undefined)?.usageCount ??
-    (((apiKey as ApiKeyRow).usageCount ?? 0) + 1);
+    ((apiKey as ApiKeyRow).usageCount ?? 0) + 1;
   const nextLastUsedIp =
     (updated as ApiKeyRow | undefined)?.lastUsedIp ??
     options.ipAddress ??
@@ -244,13 +306,9 @@ export async function verifyApiKey(
     undefined;
 
   return {
-    id: apiKey.id,
-    scopes: apiKey.scopes,
-    expiresAt: apiKey.expiresAt?.toISOString(),
+    ...toApiKeyResponse(apiKey),
     lastUsedAt: now.toISOString(),
     lastUsedIp: nextLastUsedIp,
     usageCount: nextUsageCount,
-    createdAt: apiKey.createdAt.toISOString(),
-    updatedAt: apiKey.updatedAt.toISOString(),
   };
 }

@@ -15,6 +15,7 @@ import type {
   WithdrawableBalanceResponse,
   SubmitWithdrawalResult,
 } from './withdrawals.types.js';
+import { recordWithdrawalStep } from './withdrawals.timeline.js';
 import {
   createCursorScope,
   descendingCursorCondition,
@@ -278,6 +279,8 @@ async function performWithdrawalSubmission(
         status: 'PENDING',
       },
     });
+    await recordWithdrawalStep(withdrawal.id, 'REQUESTED', { at: withdrawal.requestedAt });
+    await recordWithdrawalStep(withdrawal.id, 'SUBMITTED', { txHash });
     return { result: serializeSubmittedWithdrawal(withdrawal, netAmount), created: true };
   } catch (err) {
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {

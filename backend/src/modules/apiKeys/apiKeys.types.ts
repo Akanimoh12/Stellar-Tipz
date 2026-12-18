@@ -1,6 +1,8 @@
 export interface ApiKeyResponse {
   id: string;
   scopes: string[];
+  /** Short non-secret identifier shown in list/get responses. */
+  prefix?: string;
   expiresAt?: string;
   lastUsedAt?: string;
   lastUsedIp?: string;
@@ -29,6 +31,7 @@ export interface RotateApiKeyInput {
 export interface RotateApiKeyResponse {
   id: string;
   scopes: string[];
+  prefix: string;
   secret: string;
   graceExpiresAt: string;
   createdAt: string;

@@ -411,6 +411,8 @@ describe('GET /api/v1/analytics/creators/:username', () => {
             count: 4,
             volume: 500000000n,
             tippers: 3,
+            repeatTippers: 2,
+            recentTippers: 3,
             first: new Date('2026-07-20T10:00:00Z'),
             last: new Date('2026-07-22T09:00:00Z'),
           },
@@ -459,6 +461,7 @@ describe('GET /api/v1/analytics/creators/:username', () => {
         averageTipSize: '125000000',
         firstTipDate: '2026-07-20',
         lastTipDate: '2026-07-22',
+        repeatTipperRate: 0.6667,
       },
       timeSeries: [
         { date: '2026-07-20', totalTips: 1, totalVolume: '100000000', uniqueTippers: 1 },
@@ -507,6 +510,7 @@ describe('GET /api/v1/analytics/creators/:username', () => {
       averageTipSize: '0',
       firstTipDate: null,
       lastTipDate: null,
+      repeatTipperRate: 0,
     });
     expect(res.body.data.timeSeries).toEqual([]);
     expect(res.body.data.topTippers).toEqual([]);

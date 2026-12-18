@@ -8,6 +8,9 @@ import {
   recordTipSchema,
   confirmTipParamSchema,
   receiptParamSchema,
+  txHashParamSchema,
+  topSupportersQuerySchema,
+  creatorIdParamSchema,
 } from './tips.schema.js';
 import * as tipsService from './tips.service.js';
 import { emitTipCreated, emitBalanceUpdated, emitLeaderboardUpdated } from '../../realtime/index.js';
@@ -27,6 +30,10 @@ export async function getTips(req: Request, res: Response, next: NextFunction): 
       address,
       direction,
       tokenCode,
+      minAmount,
+      maxAmount,
+      from,
+      to,
       startDate,
       endDate,
       aggregate,
@@ -42,6 +49,10 @@ export async function getTips(req: Request, res: Response, next: NextFunction): 
         address,
         direction,
         tokenCode,
+        minAmount,
+        maxAmount,
+        from,
+        to,
         startDate,
         endDate,
       });
@@ -75,8 +86,13 @@ export async function getById(req: Request, res: Response, next: NextFunction): 
 export async function getReceived(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const { username } = usernameParamSchema.parse(req.params);
-    const { limit, cursor, offset } = tipsListQuerySchema.parse(req.query);
-    const result = await tipsService.getTipsReceivedByUsername(username, limit, cursor, offset);
+    const { limit, cursor, minAmount, maxAmount, from, to } = tipsListQuerySchema.parse(req.query);
+    const result = await tipsService.getTipsReceivedByUsername(username, limit, cursor, {
+      minAmount,
+      maxAmount,
+      from,
+      to,
+    });
     res.status(200).json({ data: result.data, nextCursor: result.nextCursor });
   } catch (err) {
     next(err);
@@ -85,12 +101,12 @@ export async function getReceived(req: Request, res: Response, next: NextFunctio
 
 export async function getSent(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const { limit, cursor, offset } = tipsListQuerySchema.parse(req.query);
+    const { limit, cursor, minAmount, maxAmount, from, to } = tipsListQuerySchema.parse(req.query);
     const result = await tipsService.getTipsSentByAddress(
       req.user!.stellarAddress,
       limit,
       cursor,
-      offset,
+      { minAmount, maxAmount, from, to },
     );
     res.status(200).json({ data: result.data, nextCursor: result.nextCursor });
   } catch (err) {
@@ -171,6 +187,29 @@ export async function confirm(req: Request, res: Response, next: NextFunction): 
     }
 
     res.status(200).json({ data: tip });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** GET /tips/by-tx/:hash - public tip lookup for the receipt page (#1893). */
+export async function getByTxHash(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const { hash } = txHashParamSchema.parse(req.params);
+    res.status(200).json({ data: await tipsService.getTipDetailByTxHash(hash) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** GET /creators/:id/top-supporters - ranked supporters, anonymous masked (#1894). */
+export async function getTopSupporters(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const { id } = creatorIdParamSchema.parse(req.params);
+    const { period, limit } = topSupportersQuerySchema.parse(req.query);
+    const result = await tipsService.getTopSupporters(id, period, limit);
+    res.set('Cache-Control', `public, max-age=${tipsService.TOP_SUPPORTERS_TTL_SECONDS}`);
+    res.status(200).json({ data: result });
   } catch (err) {
     next(err);
   }

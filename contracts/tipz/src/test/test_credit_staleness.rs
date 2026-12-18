@@ -9,7 +9,7 @@
 
 #![cfg(test)]
 
-use soroban_sdk::{testutils::Address as _, Address, Env, Map, String, Symbol};
+use soroban_sdk::{testutils::{Address as _, Ledger as _}, Address, Env, Map, String, Symbol};
 
 use crate::{
     credit::{get_credit_breakdown, mark_credit_computed},
@@ -91,6 +91,7 @@ fn freshly_stored_score_is_not_stale() {
     let address = Address::generate(&env);
 
     env.as_contract(&contract_id, || {
+        env.ledger().set_sequence_number(1);
         let now = env.ledger().timestamp();
         let profile = blank_profile(&env, &address, now);
         env.storage()

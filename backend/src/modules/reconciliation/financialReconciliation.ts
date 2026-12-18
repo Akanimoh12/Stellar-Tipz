@@ -1,6 +1,7 @@
 import { prisma } from '../../db/prisma.js';
 import { logger } from '../../common/utils/logger.js';
 import { createCounter, createGauge } from '../../common/observability/prometheus.js';
+import { env } from '../../config/env.js';
 
 type LedgerEvent = { topic: string; txHash: string; data: unknown };
 type TipRecord = { txHash: string; amountStroops: bigint; status: string };
@@ -30,7 +31,33 @@ const lastSuccess = createGauge({
   name: 'financial_reconciliation_last_success_timestamp_seconds',
   help: 'Last day for which financial records reconciled successfully',
 });
+const mismatchStroopsGauge = createGauge({
+  name: 'reconciliation_mismatch_stroops',
+  help: 'Total absolute on-chain vs DB mismatch, in stroops, in the latest daily financial report',
+});
+const mismatchThresholdGauge = createGauge({
+  name: 'reconciliation_mismatch_threshold_stroops',
+  help: 'Configured alert threshold for tipz_reconciliation_mismatch_stroops (RECONCILIATION_MISMATCH_ALERT_STROOPS)',
+});
+mismatchThresholdGauge.set(env.RECONCILIATION_MISMATCH_ALERT_STROOPS);
 const TOLERANCE_STROOPS = 1n;
+
+/**
+ * Sum of |expected - observed| over every discrepancy, in stroops (issue #1900).
+ * A record missing on one side counts its full amount; non-numeric
+ * discrepancies (e.g. unparseable events) contribute nothing.
+ */
+export function totalMismatchStroops(discrepancies: Difference[]): bigint {
+  let total = 0n;
+  for (const d of discrepancies) {
+    const expected = integer(d.expected);
+    const observed = integer(d.observed);
+    if (expected !== null && observed !== null) total += expected > observed ? expected - observed : observed - expected;
+    else if (expected !== null) total += expected < 0n ? -expected : expected;
+    else if (observed !== null) total += observed < 0n ? -observed : observed;
+  }
+  return total;
+}
 
 function integer(value: unknown): bigint | null {
   if (typeof value === 'bigint') return value;
@@ -162,6 +189,7 @@ export async function runDailyFinancialReconciliation(day: string): Promise<Fina
     },
   });
   unresolvedGauge.set(report.discrepancies.length);
+  mismatchStroopsGauge.set(Number(totalMismatchStroops(report.discrepancies)));
   verified.set(report.status === 'reconciled' ? 1 : 0);
   for (const diff of report.discrepancies) discrepanciesTotal.inc({ category: diff.category });
   if (report.status === 'reconciled') lastSuccess.set(Date.now() / 1000);

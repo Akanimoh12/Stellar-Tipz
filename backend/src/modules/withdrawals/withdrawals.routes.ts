@@ -4,6 +4,7 @@ import { env } from '../../config/env.js';
 import { mergeOpenApiPaths } from '../../../docs/openapi.js';
 import * as withdrawalsController from './withdrawals.controller.js';
 import * as payoutsController from './payouts.controller.js';
+import { createPayoutExportController } from './payouts.export.js';
 import { deprecatedOffsetPagination } from '../../common/middleware/deprecatedOffsetPagination.js';
 
 export const withdrawalsRouter = Router();
@@ -18,13 +19,36 @@ withdrawalsRouter.post('/prepare', requireAuth, withdrawalsController.prepareWit
 withdrawalsRouter.post('/submit', requireAuth, withdrawalsController.submitWithdrawal);
 
 export const balancesRouter = Router();
+
+/** Creator payout records (issue #1901). Mounted at /payouts. */
+export const payoutsRouter = Router();
+payoutsRouter.get('/export.csv', requireAuth, createPayoutExportController());
+
 balancesRouter.get('/me', requireAuth, withdrawalsController.getMyBalance);
 
 // Scheduled (auto) payouts — opt-in creator configuration.
 withdrawalsRouter.get('/payout-schedule', requireAuth, payoutsController.getMyPayoutSchedule);
 withdrawalsRouter.put('/payout-schedule', requireAuth, payoutsController.updateMyPayoutSchedule);
-// Idempotent payout creation (#1898) — requires an Idempotency-Key header.
-withdrawalsRouter.post('/payouts/trigger', requireAuth, payoutsController.triggerPayoutController);
+withdrawalsRouter.get('/:id/timeline', requireAuth, withdrawalsController.getTimeline);
+
+mergeOpenApiPaths({
+  [`${env.API_BASE_PATH}/withdrawals/{id}/timeline`]: {
+    get: {
+      tags: ['Withdrawals'],
+      summary: 'Withdrawal status timeline',
+      description:
+        'Every transition (requested, submitted, confirmed or failed) in order with timestamps. The tx hash is included once submitted. Owner only.',
+      security: [{ bearerAuth: [] }],
+      parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+      responses: {
+        '200': { description: 'Timeline' },
+        '401': { description: 'Unauthorized' },
+        '403': { description: 'Not the owner' },
+        '404': { description: 'Withdrawal not found' },
+      },
+    },
+  },
+});
 
 const wdBase = `${env.API_BASE_PATH}/withdrawals`;
 const balBase = `${env.API_BASE_PATH}/balances`;
@@ -296,26 +320,21 @@ mergeOpenApiPaths({
       },
     },
   },
-  [`${wdBase}/payouts/trigger`]: {
-    post: {
+  [`${env.API_BASE_PATH}/payouts/export.csv`]: {
+    get: {
       tags: ['Withdrawals'],
-      summary: 'Trigger an idempotent payout',
+      summary: 'Export my payouts as CSV',
       description:
-        'Creates a payout for the authenticated creator. Replaying the same Idempotency-Key returns the original result.',
+        'Streams the authenticated creator’s withdrawals with `requestedAt` in [`from`, `to`) as CSV (UTF-8 with BOM, CRLF). Columns: id, requested_at, confirmed_at, status, gross_xlm, fee_xlm, net_xlm, tx_hash. Dates are ISO 8601 UTC; amounts are XLM with 7 decimals.',
       security: [{ bearerAuth: [] }],
       parameters: [
-        {
-          name: 'Idempotency-Key',
-          in: 'header',
-          required: true,
-          schema: { type: 'string' },
-        },
+        { name: 'from', in: 'query', required: false, schema: { type: 'string', format: 'date-time' } },
+        { name: 'to', in: 'query', required: false, schema: { type: 'string', format: 'date-time' } },
       ],
       responses: {
-        '200': { description: 'Payout attempt result' },
-        '400': { description: 'Missing Idempotency-Key header' },
+        '200': { description: 'CSV file', content: { 'text/csv': { schema: { type: 'string' } } } },
+        '400': { description: 'Invalid date range' },
         '401': { description: 'Unauthorized' },
-        '404': { description: 'Payout schedule not found' },
       },
     },
   },

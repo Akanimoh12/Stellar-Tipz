@@ -75,7 +75,7 @@ fn test_emergency_withdraw_fails_when_not_paused() {
 #[test]
 fn test_emergency_withdraw_fails_before_delay_threshold() {
     let ctx = setup();
-    ctx.client.pause(&ctx.admin);
+    ctx.client.pause(&ctx.admin, &(crate::types::PauseFlag::All as u32));
 
     // Advance timestamp partially (3 days, less than 7 days threshold)
     ctx.env
@@ -91,7 +91,7 @@ fn test_emergency_withdraw_fails_before_delay_threshold() {
 #[test]
 fn test_emergency_withdraw_succeeds_after_delay_threshold_even_if_paused() {
     let ctx = setup();
-    ctx.client.pause(&ctx.admin);
+    ctx.client.pause(&ctx.admin, &(crate::types::PauseFlag::All as u32));
 
     // Advance timestamp past 7-day delay threshold (7 days + 1 sec)
     ctx.env
@@ -102,5 +102,5 @@ fn test_emergency_withdraw_succeeds_after_delay_threshold_even_if_paused() {
     ctx.client.emergency_withdraw_tips(&ctx.creator, &4_800_000);
 
     let profile = ctx.client.get_profile(&ctx.creator);
-    assert_eq!(profile.profile.balance, 5_000_000); // 9_800_000 original - 4_800_000 fee-free withdrawal
+    assert_eq!(profile.profile.balance, 5_200_000); // 10_000_000 original - 4_800_000 fee-free withdrawal
 }

@@ -24,9 +24,9 @@ import { statsRouter } from '../modules/stats/stats.routes.js';
 import { streaksRouter } from '../modules/streaks/streaks.routes.js';
 import { registerSubscriptionsDocs } from '../modules/subscriptions/subscriptions.openapi.js';
 import { subscriptionsRouter } from '../modules/subscriptions/subscriptions.routes.js';
-import { profileTipsRouter, tipsRouter, userTipsRouter } from '../modules/tips/tips.routes.js';
+import { creatorTipsRouter, profileTipsRouter, tipsRouter, userTipsRouter } from '../modules/tips/tips.routes.js';
 import { webhooksRouter } from '../modules/webhooks/webhooks.routes.js';
-import { balancesRouter, withdrawalsRouter } from '../modules/withdrawals/withdrawals.routes.js';
+import { balancesRouter, payoutsRouter, withdrawalsRouter } from '../modules/withdrawals/withdrawals.routes.js';
 import { xRouter } from '../modules/x/x.routes.js';
 
 /** Composes every endpoint belonging to API v1 under one independently mountable router. */
@@ -47,6 +47,7 @@ export function createV1Router(): Router {
   router.use('/leaderboard', leaderboardRouter);
   router.use('/ipfs', ipfsRouter);
   router.use('/tips', tipsRouter);
+  router.use('/creators', creatorTipsRouter);
   router.use('/withdrawals', withdrawalsRouter);
   router.use('/notifications', notificationsRouter);
   router.use('/email', emailRouter);
@@ -54,6 +55,7 @@ export function createV1Router(): Router {
   router.use('/moderation', moderationRouter);
   router.use('/x', xRouter);
   router.use('/balances', balancesRouter);
+  router.use('/payouts', payoutsRouter);
   router.use('/search', searchRouter);
   router.use('/webhooks', webhooksRouter);
   router.use('/analytics', analyticsRouter);

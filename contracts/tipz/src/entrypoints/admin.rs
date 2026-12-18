@@ -140,6 +140,7 @@
             is_initialized: storage::is_initialized(&env),
             version: storage::get_version(&env),
             subscription_limit: storage::get_subscription_limit(&env),
+            max_price_age_ledgers: storage::get_oracle_max_price_age_ledgers(&env),
         })
     }
 

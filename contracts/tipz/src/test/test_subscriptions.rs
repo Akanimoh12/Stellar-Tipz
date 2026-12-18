@@ -1,12 +1,12 @@
 #![cfg(test)]
 
 use soroban_sdk::{
-    testutils::{Address as _, Ledger as _},
+    testutils::{storage::Persistent, Address as _, Ledger as _},
     token, Address, Env, String,
 };
 
 use crate::errors::ContractError;
-use crate::storage::{DataKey, SUBSCRIPTION_TTL_MAX_LEDGERS};
+use crate::storage::{DataKey, ExtendedDataKey, SUBSCRIPTION_TTL_MAX_LEDGERS};
 use crate::types::{Profile, Subscription};
 use crate::TipzContract;
 use crate::TipzContractClient;
@@ -53,6 +53,7 @@ fn setup_env() -> (
         balance: 0,
         registered_at: now,
         updated_at: now,
+        last_active_at: now,
         verification: crate::types::VerificationStatus {
             is_verified: false,
             verification_type: crate::types::VerificationType::Unverified,
@@ -92,7 +93,7 @@ fn test_create_subscription() {
         assert_eq!(
             env.storage()
                 .persistent()
-                .get_ttl(&DataKey::Subscription(subscriber.clone(), creator.clone())),
+                .get_ttl(&ExtendedDataKey::Subscription(subscriber.clone(), creator.clone())),
             SUBSCRIPTION_TTL_MAX_LEDGERS
         );
     });
@@ -104,7 +105,7 @@ fn test_charge_extends_subscription_ttl_past_ledger_window() {
     client.create_subscription(&subscriber, &creator, &100_000_000, &7);
 
     env.as_contract(&contract_id, || {
-        let key = DataKey::Subscription(subscriber.clone(), creator.clone());
+        let key = ExtendedDataKey::Subscription(subscriber.clone(), creator.clone());
         env.storage().persistent().extend_ttl(&key, 1, 1);
     });
     env.ledger()
@@ -116,7 +117,7 @@ fn test_charge_extends_subscription_ttl_past_ledger_window() {
         assert_eq!(
             env.storage()
                 .persistent()
-                .get_ttl(&DataKey::Subscription(subscriber.clone(), creator.clone())),
+                .get_ttl(&ExtendedDataKey::Subscription(subscriber.clone(), creator.clone())),
             SUBSCRIPTION_TTL_MAX_LEDGERS
         );
     });
@@ -129,7 +130,7 @@ fn test_cancel_extends_subscription_ttl_past_ledger_window() {
     client.create_subscription(&subscriber, &creator, &100_000_000, &7);
 
     env.as_contract(&contract_id, || {
-        let key = DataKey::Subscription(subscriber.clone(), creator.clone());
+        let key = ExtendedDataKey::Subscription(subscriber.clone(), creator.clone());
         env.storage().persistent().extend_ttl(&key, 1, 1);
     });
 
@@ -139,13 +140,12 @@ fn test_cancel_extends_subscription_ttl_past_ledger_window() {
         assert_eq!(
             env.storage()
                 .persistent()
-                .get_ttl(&DataKey::Subscription(subscriber.clone(), creator.clone())),
+                .get_ttl(&ExtendedDataKey::Subscription(subscriber.clone(), creator.clone())),
             SUBSCRIPTION_TTL_MAX_LEDGERS
         );
     });
     let subscription = client.get_subscriptions(&subscriber);
-    assert_eq!(subscription.len(), 1);
-    assert!(!subscription.get(0).unwrap().active);
+    assert_eq!(subscription.len(), 0);
 }
 
 #[test]
@@ -156,8 +156,7 @@ fn test_cancel_subscription() {
     client.cancel_subscription(&subscriber, &creator);
 
     let subs = client.get_subscriptions(&subscriber);
-    assert_eq!(subs.len(), 1);
-    assert!(!subs.get(0).unwrap().active);
+    assert_eq!(subs.len(), 0);
 }
 
 #[test]
@@ -196,7 +195,7 @@ fn test_changes_preserve_period_and_last_change_wins() {
         let pending: (i128, u32) = env
             .storage()
             .persistent()
-            .get(&DataKey::SubscriptionChange(
+            .get(&ExtendedDataKey::SubscriptionChange(
                 subscriber.clone(),
                 creator.clone(),
             ))
@@ -225,7 +224,7 @@ fn test_mid_period_cancel_discards_change_without_refund() {
     assert_eq!(token_client.balance(&subscriber), before);
     env.as_contract(&contract_id, || {
         assert!(
-            !env.storage().persistent().has(&DataKey::SubscriptionChange(
+            !env.storage().persistent().has(&ExtendedDataKey::SubscriptionChange(
                 subscriber.clone(),
                 creator.clone()
             ))

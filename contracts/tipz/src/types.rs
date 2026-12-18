@@ -19,7 +19,7 @@ pub const MAX_BATCH_TIP_SIZE: u32 = 5;
 pub const MAX_USERNAME_LENGTH: u32 = 32;
 
 /// Maximum display name length in characters.
-pub const MAX_DISPLAY_NAME_LENGTH: u32 = 64;
+pub const MAX_DISPLAY_NAME_LENGTH: u32 = 50;
 
 /// Maximum bio length in characters.
 pub const MAX_BIO_LENGTH: u32 = 280;
@@ -206,7 +206,7 @@ pub struct Profile {
     pub owner: Address,
     /// Unique username (lowercase, alphanumeric + underscore, 3-32 chars)
     pub username: String,
-    /// Display name (1-64 chars)
+    /// Display name (1-50 bytes)
     pub display_name: String,
     /// Short bio (0-500 chars)
     pub bio: String,
@@ -470,8 +470,13 @@ pub const DEFAULT_CREDIT_STALENESS_THRESHOLD_LEDGERS: u32 = 8_640;
 /// Scale factor used for oracle prices (10^7, same as stroops-per-XLM).
 pub const ORACLE_PRICE_SCALE: i128 = 10_000_000;
 
-/// Maximum oracle price age in seconds before the price is considered stale (1 hour).
-pub const ORACLE_PRICE_MAX_AGE_SECS: u64 = 3_600;
+/// Default maximum oracle price age in ledgers (approximately one hour at
+/// five seconds per ledger).
+pub const DEFAULT_ORACLE_MAX_PRICE_AGE_LEDGERS: u32 = 720;
+
+/// Soroban ledger time used to convert the configurable ledger age to the
+/// timestamp carried by the existing `OraclePrice` interface.
+pub const ORACLE_LEDGER_SECONDS: u64 = 5;
 
 /// A single skipped entry from a batch X-metrics update, including the reason.
 ///
@@ -531,6 +536,8 @@ pub struct ContractConfig {
     pub version: u32,
     /// Maximum active subscriptions per subscriber (default 50)
     pub subscription_limit: u32,
+    /// Maximum age of an oracle price in ledgers.
+    pub max_price_age_ledgers: u32,
 }
 
 /// Donation page configuration for a creator

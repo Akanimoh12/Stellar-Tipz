@@ -49,6 +49,20 @@ model User {
   creatorSubscriptions Subscription[]        @relation("SubscriptionCreator")
   webhookSubscriptions WebhookSubscription[]
   moderationAppeals    ModerationAppeal[]
+  usernameHistory      UsernameHistory[]
+}
+
+/// Previous usernames remain redirectable and reserved for 30 days after a rename.
+model UsernameHistory {
+  id            String   @id @default(cuid())
+  username      String
+  userId        String
+  changedAt     DateTime @default(now())
+  reservedUntil DateTime
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([username, reservedUntil])
+  @@index([userId, changedAt])
 }
 
 /// API key for service/admin access and webhook integrations.
@@ -56,7 +70,13 @@ model ApiKey {
   deletedAt              DateTime?
   id                     String                @id @default(cuid())
   hashedKey              String                @unique
+  /// Per-key random salt used with hashedKey (#1886).
+  salt                   String?
+  /// Short non-secret identifier used for lookup and display (#1886).
+  prefix                 String?
   previousHashedKey      String?               @unique
+  previousSalt           String?
+  previousPrefix         String?
   previousGraceExpiresAt DateTime?
   scopes                 String[]
   expiresAt              DateTime?
@@ -70,6 +90,8 @@ model ApiKey {
   updatedAt              DateTime              @updatedAt
 
   @@index([createdById])
+  @@index([prefix])
+  @@index([previousPrefix])
 }
 
 enum TipStatus {
@@ -100,6 +122,10 @@ model Tip {
   recipient   User?   @relation("ReceivedTips", fields: [recipientId], references: [id])
 
   refund Refund?
+
+  @@index([amountStroops, createdAt])
+  @@index([toAddress, amountStroops, createdAt])
+  @@index([fromAddress, amountStroops, createdAt])
 }
 
 /// Tracks indexer progress per event topic so it can resume after a restart.
@@ -189,6 +215,8 @@ model AuthChallenge {
   challenge      String    @unique
   /// Network this challenge is bound to (TESTNET, FUTURENET, MAINNET).
   network        String
+  /// Origin this challenge is bound to; null for legacy challenges (#1884).
+  origin         String?
   /// UTC timestamp after which the challenge is no longer valid.
   expiresAt      DateTime
   /// UTC timestamp when the challenge was successfully used (null if unused).
@@ -196,6 +224,7 @@ model AuthChallenge {
   createdAt      DateTime  @default(now())
 
   @@index([stellarAddress])
+  @@index([stellarAddress, origin])
   @@index([expiresAt])
 }
 
@@ -333,11 +362,19 @@ model WebhookDelivery {
   responseCode   Int?
   attempts       Int                   @default(0)
   nextAttemptAt  DateTime?
+  /// Event name and signed envelope, kept so the delivery can be replayed.
+  event          String?
+  payload        Json?
+  /// Set when this delivery is a manual replay of another delivery.
+  replayOfId     String?
+  replayOf       WebhookDelivery?      @relation("WebhookDeliveryReplays", fields: [replayOfId], references: [id], onDelete: SetNull)
+  replays        WebhookDelivery[]     @relation("WebhookDeliveryReplays")
   createdAt      DateTime              @default(now())
   updatedAt      DateTime              @updatedAt
   attemptHistory WebhookDeliveryAttempt[]
 
   @@index([subscriptionId])
+  @@index([replayOfId])
   @@index([status, nextAttemptAt])
 }
 
@@ -493,6 +530,10 @@ model NotificationPreference {
   payoutFailed Boolean @default(true)
   batchingEnabled Boolean @default(false)
   batchingWindowSeconds Int @default(300)
+  /// Address the weekly earnings digest is sent to; no digest without one (issue #1909).
+  digestEmail String?
+  /// Opt-out switch for the weekly earnings digest, cleared by its unsubscribe link (issue #1909).
+  weeklyDigest Boolean @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
@@ -575,15 +616,23 @@ model DeadLetterJob {
   @@index([failedAt])
 }
 
-/// Durable idempotency records for payout creation (issue #1898).
-/// The helper currently uses an in-memory store; migrate to this model in
-/// multi-instance deployments by keying on `key` with a unique constraint.
-model PayoutIdempotency {
-  key       String   @id
-  scope     String   @default("payout")
-  result    Json
-  createdAt DateTime @default(now())
-  expiresAt DateTime?
+/// Step in a withdrawal's lifecycle, recorded for the status timeline (issue #1899).
+enum WithdrawalStep {
+  REQUESTED
+  SUBMITTED
+  CONFIRMED
+  FAILED
+}
 
-  @@index([expiresAt])
+/// Append-only log of withdrawal status transitions. `withdrawalId` references
+/// "Withdrawal"."id"; rows are written by withdrawals.timeline.ts.
+model WithdrawalStatusEvent {
+  id           String         @id @default(cuid())
+  withdrawalId String
+  step         WithdrawalStep
+  txHash       String?
+  note         String?
+  createdAt    DateTime       @default(now())
+
+  @@index([withdrawalId, createdAt])
 }

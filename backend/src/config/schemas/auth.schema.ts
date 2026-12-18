@@ -26,6 +26,12 @@ export const authEnvSchema = z.object({
   AUTH_RATE_LIMIT_PER_ADDRESS: z.coerce.number().int().positive().default(10),
   /** Auth rate limit window in milliseconds (default: 1 minute). */
   AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
+  /** Optional comma-separated allowlist of origins permitted to request auth challenges. */
+  AUTH_CHALLENGE_ALLOWED_ORIGINS: z.string().optional(),
+  /** Failed signature verifications before an address is temporarily locked (issue #1885). */
+  AUTH_MAX_FAILED_VERIFICATIONS: z.coerce.number().int().positive().default(5),
+  /** Cooldown in seconds after the failed-verification lockout (issue #1885). */
+  AUTH_VERIFICATION_LOCKOUT_SECONDS: z.coerce.number().int().positive().default(900),
 });
 
 export type AuthEnv = z.infer<typeof authEnvSchema>;

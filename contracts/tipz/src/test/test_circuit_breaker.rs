@@ -1,6 +1,8 @@
 #![cfg(test)]
 
-use soroban_sdk::{testutils::Address as _, token, Address, Env, Map, String, Symbol};
+use soroban_sdk::{testutils::{Address as _, Ledger as _}, token, Address, Env, Map, String, Symbol};
+
+const PAUSE_ALL: u32 = crate::types::PauseFlag::All as u32;
 
 use crate::errors::ContractError;
 use crate::storage;
@@ -50,6 +52,7 @@ fn setup() -> Ctx {
         balance: 100_000_000,
         registered_at: now,
         updated_at: now,
+        last_active_at: now,
         verification: crate::types::VerificationStatus::default(),
         domain: String::from_str(&env, ""),
         domain_verified: false,
@@ -80,7 +83,7 @@ fn withdrawals_under_threshold_remain_enabled() {
     ctx.client.withdraw_tips(&ctx.creator, &20_000_000_i128);
     ctx.client.withdraw_tips(&ctx.creator, &30_000_000_i128);
 
-    assert!(!ctx.client.is_paused());
+    assert!(!ctx.client.is_paused(&PAUSE_ALL));
     let status = ctx.client.get_circuit_breaker_status();
     assert!(!status.tripped);
     assert_eq!(status.tripped_at, None);
@@ -96,7 +99,7 @@ fn exceeding_threshold_trips_breaker_and_blocks_withdrawal() {
     let result = ctx.client.try_withdraw_tips(&ctx.creator, &20_000_000_i128);
 
     assert_eq!(result, Err(Ok(ContractError::ContractPaused)));
-    assert!(ctx.client.is_paused());
+    assert!(ctx.client.is_paused(&PAUSE_ALL));
     let status = ctx.client.get_circuit_breaker_status();
     assert!(status.tripped);
     assert_eq!(status.tripped_at, Some(ctx.env.ledger().timestamp()));
@@ -117,11 +120,11 @@ fn admin_can_reset_tripped_breaker() {
     ctx.client.withdraw_tips(&ctx.creator, &50_000_000_i128);
     let result = ctx.client.try_withdraw_tips(&ctx.creator, &20_000_000_i128);
     assert_eq!(result, Err(Ok(ContractError::ContractPaused)));
-    assert!(ctx.client.is_paused());
+    assert!(ctx.client.is_paused(&PAUSE_ALL));
 
     ctx.client.reset_circuit_breaker(&ctx.admin);
 
-    assert!(!ctx.client.is_paused());
+    assert!(!ctx.client.is_paused(&PAUSE_ALL));
     assert!(!ctx.client.get_circuit_breaker_status().tripped);
     ctx.client.withdraw_tips(&ctx.creator, &10_000_000_i128);
 }
@@ -145,7 +148,7 @@ fn rolling_window_recovers_capacity_without_admin_action() {
 
     ctx.client.withdraw_tips(&ctx.creator, &50_000_000_i128);
 
-    assert!(!ctx.client.is_paused());
+    assert!(!ctx.client.is_paused(&PAUSE_ALL));
     assert!(!ctx.client.get_circuit_breaker_status().tripped);
 }
 
@@ -162,13 +165,13 @@ fn tripped_breaker_stays_paused_until_admin_reset() {
     assert_eq!(tripped, Err(Ok(ContractError::ContractPaused)));
 
     advance_time(&ctx.env, 7200);
-    assert!(ctx.client.is_paused());
+    assert!(ctx.client.is_paused(&PAUSE_ALL));
     let still_blocked = ctx.client.try_withdraw_tips(&ctx.creator, &1_000_000_i128);
     assert_eq!(still_blocked, Err(Ok(ContractError::ContractPaused)));
 
     ctx.client.reset_circuit_breaker(&ctx.admin);
 
-    assert!(!ctx.client.is_paused());
+    assert!(!ctx.client.is_paused(&PAUSE_ALL));
     ctx.client.withdraw_tips(&ctx.creator, &1_000_000_i128);
 }
 
@@ -180,6 +183,6 @@ fn disabled_breaker_does_not_pause_withdrawals() {
 
     ctx.client.withdraw_tips(&ctx.creator, &90_000_000_i128);
 
-    assert!(!ctx.client.is_paused());
+    assert!(!ctx.client.is_paused(&PAUSE_ALL));
     assert!(!ctx.client.get_circuit_breaker_status().tripped);
 }

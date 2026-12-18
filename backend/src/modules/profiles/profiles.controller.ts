@@ -19,6 +19,8 @@ import {
   uploadProfileImageSchema,
 } from "./profiles.schema.js";
 import type { AuthPayload } from "../auth/auth.types.js";
+import { env } from "../../config/env.js";
+import { sendWithEtag } from "../../common/utils/etag.js";
 
 /**
  * GET /profiles
@@ -56,7 +58,7 @@ export async function getProfileController(
   try {
     const { id } = profileIdSchema.parse(req.params);
     const profile = await getProfileById(id);
-    res.json({ data: profile });
+    sendWithEtag(req, res, profile);
   } catch (error) {
     if (error instanceof z.ZodError) {
       next(new BadRequestError("Invalid profile ID", error.issues));
@@ -78,7 +80,17 @@ export async function getProfileByUsernameController(
   try {
     const { username } = usernameSchema.parse(req.params);
     const profile = await getProfileByUsername(username);
-    res.json({ data: profile });
+    if ("redirected" in profile && profile.redirected) {
+      res
+        .status(301)
+        .set(
+          "Location",
+          `${env.API_BASE_PATH}/profiles/by-username/${encodeURIComponent(profile.redirectTo.username ?? "")}`,
+        )
+        .json({ data: profile });
+      return;
+    }
+    sendWithEtag(req, res, profile);
   } catch (error) {
     if (error instanceof z.ZodError) {
       next(new BadRequestError("Invalid username", error.issues));
@@ -103,7 +115,7 @@ export async function getProfileByAddressController(
       throw new BadRequestError("Stellar address is required");
     }
     const profile = await getProfileByAddress(address);
-    res.json({ data: profile });
+    sendWithEtag(req, res, profile);
   } catch (error) {
     next(error);
   }
