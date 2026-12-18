@@ -109,6 +109,7 @@ export async function refreshToken(
   }
 
   if (tokenRecord.revokedAt) {
+    const hasFamilyId = Boolean((tokenRecord as { familyId?: string }).familyId);
     const familyId =
       (tokenRecord as { familyId?: string }).familyId ?? tokenRecord.sessionId;
     const revokedAt = new Date();
@@ -118,7 +119,10 @@ export async function refreshToken(
       data: { revokedAt },
     });
 
-    if (tokenRecord.sessionId && tokenRecord.sessionId !== familyId) {
+    // Legacy rows created before the familyId column existed may not share a
+    // familyId value with the rest of their session; fall back to revoking
+    // by sessionId too so the whole lineage is still caught.
+    if (tokenRecord.sessionId && (!hasFamilyId || tokenRecord.sessionId !== familyId)) {
       await prisma.refreshToken.updateMany({
         where: { sessionId: tokenRecord.sessionId, revokedAt: null },
         data: { revokedAt },
