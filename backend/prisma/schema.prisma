@@ -165,13 +165,23 @@ model Notification {
   @@index([userId, readAt])
 }
 
+/// Whether the user's X authorisation is still usable.
+enum XAccountStatus {
+  CONNECTED
+  DISCONNECTED
+}
+
 /// Cached X (Twitter) account metrics.
 model XAccount {
-  id         String   @id @default(cuid())
-  handle     String   @unique
-  followers  Int      @default(0)
-  engagement Float?
-  fetchedAt  DateTime @default(now())
+  id               String         @id @default(cuid())
+  handle           String         @unique
+  followers        Int            @default(0)
+  engagement       Float?
+  fetchedAt        DateTime       @default(now())
+  /// DISCONNECTED once X reports the OAuth grant revoked (`invalid_grant`).
+  status           XAccountStatus @default(CONNECTED)
+  disconnectedAt   DateTime?
+  disconnectReason String?
 }
 
 /// Leaderboard period tracked by snapshots.

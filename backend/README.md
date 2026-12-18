@@ -145,6 +145,23 @@ npm run dev
 # → http://localhost:4000/health
 ```
 
+### Health endpoints
+
+`GET /health/live` is a cheap liveness probe. `GET /health` (alias `/health/ready`)
+checks Postgres, Redis, Soroban RPC and the indexer and returns a top-level
+`status` of:
+
+| `status` | HTTP | Meaning |
+|---|---|---|
+| `pass` | 200 | Every dependency is healthy |
+| `degraded` | 200 | Serving, but a dependency is outside its healthy envelope; alert on it, do not restart |
+| `fail` | 503 | A dependency is down or timed out |
+
+Redis is `degraded` when `PING` latency exceeds `HEALTH_REDIS_LATENCY_DEGRADED_MS`
+(default 250) or `used_memory / maxmemory` exceeds `HEALTH_REDIS_MEMORY_DEGRADED_RATIO`
+(default 0.85; skipped when Redis has no `maxmemory`). The check's `details` carry
+`latencyMs` and `memoryRatio`.
+
 ---
 
 ## Seeding the database

@@ -159,6 +159,17 @@ Volumes are summed as doubles; a single increment above 2^53 stroops (about
 `tipz_indexer_is_leader` (gauge), `tipz_indexer_leadership_transitions_total{transition}`
 and `tipz_indexer_lease_errors_total`. See `docs/INDEXER.md`.
 
+### IPFS redundancy (issue #1934)
+
+`tipz_ipfs_secondary_pins_total{result}` (`success`, `failure`, `cid_mismatch`) counts
+background pins to the secondary provider. See `docs/IPFS_PINNING.md`.
+
+### X API rate limits (issue #1932)
+
+`tipz_x_rate_limited_total{outcome}` counts X 429 responses: `retried` when the reset
+was short enough to wait out in-process, `surfaced` when it was passed to the refresh
+worker, which then delays the queue until the reset. See `src/modules/x/README.md`.
+
 ### Legacy counters
 
 The JSON report's counters are mirrored: `tipz_db_slow_queries_total`,

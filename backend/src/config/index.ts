@@ -87,11 +87,21 @@ export const config = {
     bearerToken: env.X_API_BEARER_TOKEN,
     baseUrl: env.X_API_BASE_URL,
     metricsRefreshCron: env.X_METRICS_REFRESH_CRON,
+    oauthClientId: env.X_OAUTH_CLIENT_ID,
+    oauthClientSecret: env.X_OAUTH_CLIENT_SECRET,
   },
 
   ipfs: {
     apiUrl: env.IPFS_API_URL,
     gatewayUrl: env.IPFS_GATEWAY_URL,
+    secondaryApiUrl: env.IPFS_SECONDARY_API_URL,
+    secondaryApiToken: env.IPFS_SECONDARY_API_TOKEN,
+    secondaryGatewayUrl: env.IPFS_SECONDARY_GATEWAY_URL,
+  },
+
+  health: {
+    redisLatencyDegradedMs: env.HEALTH_REDIS_LATENCY_DEGRADED_MS,
+    redisMemoryDegradedRatio: env.HEALTH_REDIS_MEMORY_DEGRADED_RATIO,
   },
 
   realtime: {

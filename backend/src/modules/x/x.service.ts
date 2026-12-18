@@ -9,6 +9,13 @@ import {
 } from "../../common/errors/AppError.js";
 import { xCircuitBreaker } from "./x.circuit-breaker.js";
 import { fetchWithTimeout } from "../../common/utils/fetchWithTimeout.js";
+import { createSystemNotification } from "../notifications/notifications.service.js";
+import {
+  XRateLimitError,
+  parseRateLimitReset,
+  recordXRateLimited,
+  shouldRetryInline,
+} from "./x.rate-limit.js";
 import type {
   XAccountMetrics,
   XApiUserResponse,
@@ -78,7 +85,9 @@ class XApiClient {
           lastError = error;
           if (
             error instanceof NotFoundError ||
-            error instanceof BadRequestError
+            error instanceof BadRequestError ||
+            // Retrying a long 429 only burns more quota (issue #1932).
+            error instanceof XRateLimitError
           ) {
             throw error;
           }
@@ -128,17 +137,23 @@ class XApiClient {
       if (response.status === 404) {
         throw new NotFoundError(`X user @${handle} not found`);
       }
-      if (response.status === 429 && attempt < this.maxRetries) {
-        const delay = this.computeBackoffDelay(attempt, response.headers);
-        logger.warn(
-          { delay, attempt: attempt + 1, maxRetries: this.maxRetries },
-          "X API rate limited, retrying with backoff",
-        );
-        await new Promise((resolve) => setTimeout(resolve, delay));
-        throw new ServiceUnavailableError("X API rate limit exceeded");
-      }
       if (response.status === 429) {
-        throw new ServiceUnavailableError("X API rate limit exceeded");
+        const resetAt = parseRateLimitReset(response.headers);
+
+        if (attempt < this.maxRetries && shouldRetryInline(resetAt)) {
+          recordXRateLimited("retried");
+          const delay = this.computeBackoffDelay(attempt, response.headers);
+          logger.warn(
+            { delay, attempt: attempt + 1, maxRetries: this.maxRetries },
+            "X API rate limited, retrying with backoff",
+          );
+          await new Promise((resolve) => setTimeout(resolve, delay));
+          throw new ServiceUnavailableError("X API rate limit exceeded");
+        }
+
+        recordXRateLimited("surfaced");
+        logger.warn({ handle, resetAt }, "X API rate limited, giving up until reset");
+        throw new XRateLimitError("X API rate limit exceeded", resetAt);
       }
       if (response.status >= 500) {
         throw new ServiceUnavailableError("X API is currently unavailable");
@@ -289,4 +304,115 @@ export async function clearCachedXMetrics(handle: string): Promise<void> {
     where: { handle },
   });
   logger.info({ handle }, "Cleared cached X metrics");
+}
+
+/** The user revoked this app's access on X; the refresh token is permanently dead. */
+export class XOAuthRevokedError extends Error {
+  constructor(message = "X OAuth grant was revoked") {
+    super(message);
+    this.name = "XOAuthRevokedError";
+  }
+}
+
+export interface XOAuthTokens {
+  accessToken: string;
+  refreshToken: string;
+  expiresIn: number;
+}
+
+/**
+ * Exchanges a refresh token for a fresh access token.
+ * @throws {XOAuthRevokedError} on `invalid_grant`, i.e. the user revoked access
+ *   or the token expired — retrying can never succeed (issue #1933).
+ * @throws {ServiceUnavailableError} on any transient failure worth retrying.
+ */
+export async function refreshXAccessToken(refreshToken: string): Promise<XOAuthTokens> {
+  const { oauthClientId, oauthClientSecret } = config.twitter;
+  if (!oauthClientId) {
+    throw new ServiceUnavailableError("X OAuth client is not configured");
+  }
+
+  const credentials = oauthClientSecret
+    ? { Authorization: `Basic ${Buffer.from(`${oauthClientId}:${oauthClientSecret}`).toString("base64")}` }
+    : {};
+
+  let response: Response;
+  try {
+    response = await fetchWithTimeout(`${env.X_API_BASE_URL}/oauth2/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", ...credentials },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        refresh_token: refreshToken,
+        client_id: oauthClientId,
+      }),
+      timeoutMs: (config as unknown as { timeouts?: { xApiMs: number } })?.timeouts?.xApiMs ?? 10_000,
+    });
+  } catch (error) {
+    logger.error({ error }, "Failed to reach X OAuth token endpoint");
+    throw new ServiceUnavailableError("Failed to connect to X API");
+  }
+
+  if (!response.ok) {
+    const body = (await response.json().catch(() => ({}))) as { error?: string };
+    if (body.error === "invalid_grant") throw new XOAuthRevokedError();
+    throw new ServiceUnavailableError(`X OAuth refresh failed: ${response.status}`);
+  }
+
+  const data = (await response.json()) as {
+    access_token: string;
+    refresh_token: string;
+    expires_in: number;
+  };
+  return { accessToken: data.access_token, refreshToken: data.refresh_token, expiresIn: data.expires_in };
+}
+
+/**
+ * Marks the handle's X account disconnected and tells its owner to reconnect.
+ * Idempotent: an already-disconnected account is left alone, so a repeated
+ * failure never notifies twice. Returns whether this call performed the change.
+ */
+export async function markXAccountDisconnected(handle: string, reason: string): Promise<boolean> {
+  const updated = await prisma.xAccount.updateMany({
+    where: { handle, status: "CONNECTED" },
+    data: { status: "DISCONNECTED", disconnectedAt: new Date(), disconnectReason: reason },
+  });
+  if (updated.count === 0) return false;
+
+  const owners = await prisma.user.findMany({ where: { xHandle: handle }, select: { id: true } });
+  await Promise.all(
+    owners.map((owner) =>
+      createSystemNotification(owner.id, "x_reconnect_required", { handle, reason }),
+    ),
+  );
+
+  logger.warn({ handle, reason }, "X account disconnected; user asked to reconnect");
+  return true;
+}
+
+/** Clears the disconnected state once the user has re-authorised X. */
+export async function markXAccountConnected(handle: string): Promise<void> {
+  await prisma.xAccount.updateMany({
+    where: { handle, status: "DISCONNECTED" },
+    data: { status: "CONNECTED", disconnectedAt: null, disconnectReason: null },
+  });
+}
+
+/**
+ * Refreshes a user's X access token. A revoked grant disconnects the account
+ * and returns null instead of throwing, so callers stop retrying it.
+ */
+export async function refreshXAccountToken(
+  handle: string,
+  refreshToken: string,
+): Promise<XOAuthTokens | null> {
+  try {
+    return await refreshXAccessToken(refreshToken);
+  } catch (error) {
+    if (error instanceof XOAuthRevokedError) {
+      await markXAccountDisconnected(handle, "invalid_grant");
+      return null;
+    }
+    throw error;
+  }
 }

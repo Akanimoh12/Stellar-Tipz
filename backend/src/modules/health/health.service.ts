@@ -4,14 +4,14 @@ export type DependencyName = 'postgres' | 'redis' | 'soroban-rpc' | 'indexer';
 
 export type HealthCheckResult = {
   name: DependencyName;
-  status: 'pass' | 'fail';
+  status: 'pass' | 'degraded' | 'fail';
   durationMs: number;
   message?: string;
   details?: Record<string, unknown>;
 };
 
 export type HealthResponse = {
-  status: 'pass' | 'fail';
+  status: 'pass' | 'degraded' | 'fail';
   checks: HealthCheckResult[];
   timestamp: string;
 };
@@ -45,6 +45,18 @@ export class HealthCheckError extends Error {
     this.name = 'HealthCheckError';
     this.details = details;
   }
+}
+
+/**
+ * Returned (not thrown) by a dependency probe that is still working but outside
+ * its healthy envelope, e.g. a slow or nearly full Redis. Readiness reports
+ * `degraded` and keeps serving 200 so orchestrators do not pull the instance.
+ */
+export class HealthCheckDegraded {
+  constructor(
+    readonly message: string,
+    readonly details?: Record<string, unknown>,
+  ) {}
 }
 
 function isDetailsRecord(value: unknown): value is Record<string, unknown> {
@@ -87,6 +99,16 @@ export function createHealthService(
 
     try {
       const result = await runWithTimeout(dependencies[name], name, checkTimeoutMs);
+      if (result instanceof HealthCheckDegraded) {
+        logger.warn({ dependency: name, ...result.details }, result.message);
+        return {
+          name,
+          status: 'degraded',
+          durationMs: Date.now() - startedAt,
+          message: result.message,
+          ...(result.details ? { details: result.details } : {}),
+        };
+      }
       return {
         name,
         status: 'pass',
@@ -116,8 +138,14 @@ export function createHealthService(
     const names: DependencyName[] = ['postgres', 'redis', 'soroban-rpc', 'indexer'];
     const checks = await Promise.all(names.map(checkDependency));
 
+    const status = checks.some((check) => check.status === 'fail')
+      ? 'fail'
+      : checks.some((check) => check.status === 'degraded')
+        ? 'degraded'
+        : 'pass';
+
     return {
-      status: checks.every((check) => check.status === 'pass') ? 'pass' : 'fail',
+      status,
       checks,
       timestamp: new Date().toISOString(),
     };

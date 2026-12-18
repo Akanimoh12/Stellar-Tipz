@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
-import { recordPaidServiceCall } from "../../common/observability/costMetrics.js";
 import sharp from "sharp";
+import { recordPaidServiceCall } from "../../common/observability/costMetrics.js";
+import { createCounter } from "../../common/observability/prometheus.js";
+import { prisma } from "../../db/prisma.js";
 import { config } from "../../config/index.js";
 import { logger } from "../../common/utils/logger.js";
 import {
@@ -9,8 +11,16 @@ import {
   ServiceUnavailableError,
 } from "../../common/errors/AppError.js";
 import { buildGatewayUrl } from "./ipfs.utils.js";
-import { tracedFetchWithTimeout } from "../../common/utils/tracedFetchWithTimeout.js";
+import { fetchWithTimeout } from "../../common/utils/fetchWithTimeout.js";
 import type { IpfsUploadResponse } from "./ipfs.types.js";
+import {
+  IpfsProviderHttpError,
+  getPinProviders,
+  getPrimaryProvider,
+  getSecondaryProvider,
+  type IpfsPinInput,
+  type IpfsPinProvider,
+} from "./ipfs.providers.js";
 
 /** Default max file size limit for image uploads (5 MB) */
 export const MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024;
@@ -163,10 +173,11 @@ export async function pinImageToIpfs(
   //    copy of it — this is what gets pinned, never the original upload (issue #1232).
   const sanitized = await verifyAndSanitizeImage(file);
 
+  const primary = getPrimaryProvider();
   const ipfsApiUrl = config.ipfs.apiUrl;
 
   // 2. If IPFS_API_URL is unconfigured, handle fallback cleanly
-  if (!ipfsApiUrl || !ipfsApiUrl.trim()) {
+  if (!primary) {
     logger.warn("IPFS_API_URL not configured. Using fallback CID generation mode.");
     const fallbackCid = generateFallbackCid(sanitized.buffer);
     const gatewayUrl = buildGatewayUrl(fallbackCid);
@@ -181,27 +192,19 @@ export async function pinImageToIpfs(
   // 3. Pin image via IPFS HTTP API endpoint (explicit timeout + client disconnect — issue #090)
   //    Now with OpenTelemetry tracing (issue #1349)
   try {
-    const formData = new globalThis.FormData();
-    const blob = new globalThis.Blob([sanitized.buffer], { type: sanitized.mimeType });
-    formData.append("file", blob, file.originalname || `image.${sanitized.format}`);
+    const pinInput: IpfsPinInput = {
+      buffer: sanitized.buffer,
+      mimeType: sanitized.mimeType,
+      filename: file.originalname || `image.${sanitized.format}`,
+    };
 
-    const endpoint = `${ipfsApiUrl.replace(/\/+$/, "")}/api/v0/add?pin=true`;
-    const response = await tracedFetchWithTimeout(endpoint, {
-      method: "POST",
-      body: formData,
-      timeoutMs: (config as unknown as { timeouts?: { ipfsMs: number } })?.timeouts?.ipfsMs ?? 15_000,
-      parentSignal: opts.signal,
-      operationName: "ipfs.pin",
-      serviceName: "ipfs",
-    });
+    let cid: string;
+    try {
+      cid = await primary.pin(pinInput, { signal: opts.signal });
+    } catch (error) {
+      if (!(error instanceof IpfsProviderHttpError)) throw error;
 
-    recordPaidServiceCall('ipfs', response.ok);
-    if (!response.ok) {
-      const errorText = await response.text().catch(() => "Unknown IPFS error");
-      logger.error(
-        { status: response.status, errorText, endpoint },
-        "IPFS pinning HTTP request failed"
-      );
+      logger.error({ status: error.status, provider: error.provider }, "IPFS pinning HTTP request failed");
 
       // Fallback strategy (#984): if in dev/test, fallback gracefully; in prod throw BadGatewayError
       if ((config as unknown as { server?: { nodeEnv: string } })?.server?.nodeEnv !== "production") {
@@ -215,16 +218,11 @@ export async function pinImageToIpfs(
         };
       }
 
-      throw new BadGatewayError(`IPFS pinning service failed: ${response.statusText}`);
+      throw new BadGatewayError(`IPFS pinning service failed: ${error.statusText}`);
     }
 
-    const data = (await response.json()) as { Hash?: string; cid?: string; Name?: string };
-    const cid = data.Hash || data.cid;
-
-    if (!cid) {
-      logger.error({ data }, "IPFS response missing CID/Hash field");
-      throw new BadGatewayError("IPFS response missing CID identifier");
-    }
+    // Redundancy (#1934): the secondary pin never blocks or fails the upload.
+    pinToSecondaryInBackground(pinInput, cid);
 
     const url = buildGatewayUrl(cid);
     logger.info({ cid, url }, "Image successfully pinned to IPFS");
@@ -274,4 +272,104 @@ export async function pinImageToIpfs(
       error instanceof Error ? error.message : undefined
     );
   }
+}
+
+const secondaryPinsTotal = createCounter({
+  name: "ipfs_secondary_pins_total",
+  help: "Secondary IPFS provider pin attempts by result (issue #1934)",
+  labelNames: ["result"] as const,
+});
+
+/**
+ * Pins the same bytes to the secondary provider without blocking the caller.
+ * Failures are logged and counted, then healed by {@link verifyAllPins}.
+ */
+function pinToSecondaryInBackground(input: IpfsPinInput, expectedCid: string): void {
+  const secondary = getSecondaryProvider();
+  if (!secondary) return;
+
+  secondary
+    .pin(input)
+    .then((cid) => {
+      if (cid !== expectedCid) {
+        secondaryPinsTotal.inc({ result: "cid_mismatch" });
+        logger.error({ expectedCid, cid }, "Secondary IPFS provider returned a different CID");
+        return;
+      }
+      secondaryPinsTotal.inc({ result: "success" });
+    })
+    .catch((error: unknown) => {
+      secondaryPinsTotal.inc({ result: "failure" });
+      logger.warn({ error, cid: expectedCid }, "Secondary IPFS pin failed; verify job will retry");
+    });
+}
+
+/**
+ * Returns a gateway URL for the CID that is retrievable even when the primary
+ * is down (issue #1934). Without a secondary provider this is the plain URL.
+ * Otherwise the primary gateway is probed first, then the secondary's.
+ */
+export async function resolveRetrievableUrl(cid: string): Promise<string> {
+  const primaryUrl = buildGatewayUrl(cid);
+  const secondaryGateway = getSecondaryProvider()?.gatewayUrl;
+  if (!secondaryGateway) return primaryUrl;
+
+  const secondaryUrl = buildGatewayUrl(cid, secondaryGateway);
+  for (const url of [primaryUrl, secondaryUrl]) {
+    try {
+      const response = await fetchWithTimeout(url, { method: "HEAD", timeoutMs: 5_000 });
+      if (response.ok) return url;
+    } catch {
+      // Gateway unreachable; try the next one.
+    }
+  }
+
+  logger.warn({ cid }, "CID not retrievable from any gateway; returning primary URL");
+  return primaryUrl;
+}
+
+/**
+ * Verifies that every referenced CID is pinned on every configured provider
+ * and repairs gaps by asking the lagging provider to pin by CID (issues
+ * #1295, #1934). A CID counts as verified once all providers hold it, and as
+ * failed if any provider still lacks it after the repair attempt.
+ */
+export async function verifyAllPins(
+  providers: IpfsPinProvider[] = getPinProviders(),
+): Promise<{ verified: number; failed: number }> {
+  if (providers.length === 0) return { verified: 0, failed: 0 };
+
+  const rows = await prisma.user.findMany({
+    where: { avatarCid: { not: null } },
+    select: { avatarCid: true },
+    distinct: ["avatarCid"],
+  });
+
+  let verified = 0;
+  let failed = 0;
+
+  for (const { avatarCid } of rows) {
+    if (!avatarCid) continue;
+    let allPinned = true;
+
+    for (const provider of providers) {
+      const pinned = await provider.isPinned(avatarCid).catch(() => false);
+      if (pinned) continue;
+
+      logger.warn({ cid: avatarCid, provider: provider.name }, "Pin missing on provider; re-pinning");
+      const repaired = await provider
+        .pinByCid(avatarCid)
+        .then(() => true)
+        .catch((error: unknown) => {
+          logger.error({ error, cid: avatarCid, provider: provider.name }, "Re-pin failed");
+          return false;
+        });
+      if (!repaired) allPinned = false;
+    }
+
+    if (allPinned) verified++;
+    else failed++;
+  }
+
+  return { verified, failed };
 }
