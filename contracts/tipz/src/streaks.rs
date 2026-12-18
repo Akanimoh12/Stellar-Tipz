@@ -2,7 +2,7 @@
 
 use soroban_sdk::{Address, Env};
 
-use crate::events::emit_streak_milestone;
+use crate::events::{emit_streak_milestone, emit_streak_reset};
 use crate::storage;
 use crate::types::Streak;
 
@@ -40,7 +40,11 @@ pub fn record_tip_streak(env: &Env, supporter: &Address, creator: &Address) -> S
         if today > last_day && is_consecutive(today, last_day) {
             streak.current += 1;
         } else if today > last_day {
+            let broken_streak = streak.current;
             streak.current = 1;
+            if broken_streak > 0 {
+                emit_streak_reset(env, supporter, creator, broken_streak);
+            }
         }
     }
 

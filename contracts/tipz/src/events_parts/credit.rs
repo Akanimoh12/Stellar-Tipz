@@ -18,3 +18,17 @@ pub fn emit_streak_milestone(env: &Env, supporter: &Address, creator: &Address, 
     );
 }
 
+/// Topics : `("streak", "reset")`
+/// Data   : `(1, supporter: Address, creator: Address, lost_streak: u32)`
+///
+/// Emitted when a supporter's streak breaks (a gap in tipping causes the
+/// current streak to reset back to 1). `lost_streak` is the length of the
+/// streak that was broken, so off-chain indexers can show "lost a N-day
+/// streak" without having to diff prior state themselves.
+pub fn emit_streak_reset(env: &Env, supporter: &Address, creator: &Address, lost_streak: u32) {
+    env.events().publish(
+        (symbol_short!("streak"), symbol_short!("reset")),
+        (1u32, supporter.clone(), creator.clone(), lost_streak),
+    );
+}
+
