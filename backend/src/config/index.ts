@@ -89,6 +89,11 @@ export const config = {
     metricsRefreshCron: env.X_METRICS_REFRESH_CRON,
   },
 
+  og: {
+    cacheTtlSeconds: env.OG_CACHE_TTL_SECONDS,
+    timeoutMs: env.OG_RENDER_TIMEOUT_MS,
+  },
+
   ipfs: {
     apiUrl: env.IPFS_API_URL,
     gatewayUrl: env.IPFS_GATEWAY_URL,

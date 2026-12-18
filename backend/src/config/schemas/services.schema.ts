@@ -107,6 +107,10 @@ export const servicesEnvSchema = z.object({
   PLATFORM_STATS_CACHE_TTL_SECONDS: z.coerce.number().int().positive().default(300),
   PLATFORM_STATS_SCHEDULE_CRON: z.string().default('*/10 * * * *'),
 
+  /** Open Graph image rendering (see `.env.example`). */
+  OG_CACHE_TTL_SECONDS: z.coerce.number().int().positive().default(86_400),
+  OG_RENDER_TIMEOUT_MS: z.coerce.number().int().positive().default(5_000),
+
   /**
    * Secret key for the platform's payout keeper account.
    */

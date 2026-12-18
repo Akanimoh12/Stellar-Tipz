@@ -6,7 +6,7 @@ function sendCachedImage(req: Request, res: Response, image: ogService.OgImageRe
   const etag = `"${createHash('sha256').update(image.buffer).digest('hex')}"`;
   res.set({
     'Content-Type': image.contentType,
-    'Cache-Control': 'public, max-age=86400, stale-while-revalidate=3600',
+    'Cache-Control': 'public, max-age=3600, stale-while-revalidate=86400',
     ETag: etag,
   });
 
