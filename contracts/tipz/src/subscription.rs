@@ -219,16 +219,14 @@ pub fn execute_due_subscription(
             &subscriber,
             &creator,
             sub.amount,
-            &String::from_str(env, "Recurring Tip"),
-            false, // Subscriptions are not anonymous
-            false, // Subscription messages are not encrypted
-        )?;
+            sub.interval_days,
+            sub.next_due,
+        );
     }
 
-        // Update next_due
-        sub.next_due = now + (sub.interval_days as u64 * 86400);
-        env.storage().persistent().set(&sub_key, &sub);
-        storage::bump_subscription_ttl(env, &subscriber, &creator);
+    storage::bump_subscription_ttl(env, &subscriber, &creator);
+    Ok(())
+}
 
 fn execute_due_subscription_internal(
     env: &Env,

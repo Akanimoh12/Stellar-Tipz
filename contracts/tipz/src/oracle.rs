@@ -8,11 +8,10 @@
 //!
 //! ## Staleness & safety
 //!
-//! Prices carry a `updated_at` timestamp. Any price older than
-//! [`ORACLE_PRICE_MAX_AGE_SECS`] is rejected. When no oracle is configured, or
-//! when the oracle reverts, or when the price is stale, the function returns
-//! `None` and callers fall back to counting only the native asset toward
-//! rankings. **Oracle failure must never block tipping**, only ranking.
+//! Prices carry an `updated_at` timestamp. Any price older than the configured
+//! `max_price_age_ledgers` window is rejected. When no oracle is configured or
+//! the oracle reverts, callers fall back to counting only the native asset
+//! toward rankings. **Oracle failure must never block tipping**, only ranking.
 //!
 //! ## Admin flow
 //!
@@ -25,7 +24,12 @@ use soroban_sdk::{symbol_short, Address, Env};
 
 use crate::errors::ContractError;
 use crate::storage;
-use crate::types::{OraclePrice, ORACLE_PRICE_MAX_AGE_SECS, ORACLE_PRICE_SCALE};
+use crate::types::{OraclePrice, ORACLE_LEDGER_SECONDS, ORACLE_PRICE_SCALE};
+
+fn max_price_age_secs(env: &Env) -> u64 {
+    (storage::get_oracle_max_price_age_ledgers(env) as u64)
+        .saturating_mul(ORACLE_LEDGER_SECONDS)
+}
 
 /// Register (or update) the oracle contract for `token`.
 ///
@@ -73,11 +77,19 @@ pub fn remove_token_oracle(
 
 /// Query the oracle contract for `token`'s current price.
 ///
-/// Returns `Some(price)` when the oracle responds with a fresh price
-/// (`updated_at` within [`ORACLE_PRICE_MAX_AGE_SECS`]).
-/// Returns `None` on any failure (stale price, oracle revert, not configured).
-pub fn fetch_oracle_price(env: &Env, token: &Address) -> Option<OraclePrice> {
-    let oracle_addr = storage::get_token_oracle_address(env, token)?;
+/// Returns `Some(price)` when the oracle responds with a fresh price.
+///
+/// A stale response is distinct from an unavailable oracle: it returns
+/// [`ContractError::StalePrice`] so callers that must use a live quote can
+/// reject it explicitly. Oracle reverts and missing configuration continue to
+/// return `Ok(None)` so ranking remains fail-open.
+pub fn fetch_oracle_price(
+    env: &Env,
+    token: &Address,
+) -> Result<Option<OraclePrice>, ContractError> {
+    let Some(oracle_addr) = storage::get_token_oracle_address(env, token) else {
+        return Ok(None);
+    };
     let now = env.ledger().timestamp();
 
     // Invoke the oracle contract via a try_invoke to prevent oracle reverts from
@@ -91,16 +103,16 @@ pub fn fetch_oracle_price(env: &Env, token: &Address) -> Option<OraclePrice> {
     match result {
         Ok(price) => {
             // Reject stale prices.
-            if now.saturating_sub(price.updated_at) > ORACLE_PRICE_MAX_AGE_SECS {
-                return None;
+            if now.saturating_sub(price.updated_at) > max_price_age_secs(env) {
+                return Err(ContractError::StalePrice);
             }
             // Cache the fresh price so ranking reads don't need another RPC hop.
             storage::set_token_oracle_price(env, token, &price);
-            Some(price)
+            Ok(Some(price))
         }
         Err(_) => {
             // Oracle reverted — degrade gracefully, do not block tipping.
-            None
+            Ok(None)
         }
     }
 }
@@ -122,14 +134,14 @@ pub fn convert_to_xlm_equivalent(env: &Env, token: &Address, amount: i128) -> i1
     }
 
     // Try live oracle first.
-    if let Some(price) = fetch_oracle_price(env, token) {
+    if let Ok(Some(price)) = fetch_oracle_price(env, token) {
         return apply_price(amount, &price);
     }
 
     // Fall back to cached price if still within the staleness window.
     if let Some(cached) = storage::get_token_oracle_price(env, token) {
         let now = env.ledger().timestamp();
-        if now.saturating_sub(cached.updated_at) <= ORACLE_PRICE_MAX_AGE_SECS {
+        if now.saturating_sub(cached.updated_at) <= max_price_age_secs(env) {
             return apply_price(amount, &cached);
         }
     }

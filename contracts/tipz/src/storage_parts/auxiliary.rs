@@ -305,3 +305,19 @@ pub fn get_token_oracle_price(env: &Env, token: &Address) -> Option<crate::types
         .get(&ExtendedDataKey::TokenOraclePrice(token.clone()))
 }
 
+/// Return the configured maximum age for oracle prices in ledgers.
+pub fn get_oracle_max_price_age_ledgers(env: &Env) -> u32 {
+    env.storage()
+        .instance()
+        .get(&ExtendedDataKey::OracleMaxPriceAgeLedgers)
+        .unwrap_or(crate::types::DEFAULT_ORACLE_MAX_PRICE_AGE_LEDGERS)
+}
+
+/// Set the maximum accepted oracle price age in ledgers.
+pub fn set_oracle_max_price_age_ledgers(env: &Env, max_age_ledgers: u32) {
+    env.storage().instance().set(
+        &ExtendedDataKey::OracleMaxPriceAgeLedgers,
+        &max_age_ledgers,
+    );
+}
+

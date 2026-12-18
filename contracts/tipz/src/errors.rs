@@ -78,48 +78,24 @@ pub enum ContractError {
     StorageLimitExceeded = 52,
     /// Username is reserved and cannot be registered
     ReservedUsername = 53,
-}
-
-impl ContractError {
-    pub const AlreadyInitialized: Self = Self::AlreadyInit;
-    pub const AdminChangeAlreadyPending: Self = Self::AdminChangePending;
-    pub const AdminChangeTimelockNotMet: Self = Self::AdminTimelockNotMet;
-    pub const InsufficientBalance: Self = Self::LowBalance;
-    pub const ProfileDeactivated: Self = Self::Deactivated;
-    pub const ProfileNotDeactivated: Self = Self::NotDeactivated;
-    pub const BelowCreatorMinimum: Self = Self::BelowCreatorMin;
-    pub const MaxProfilesReached: Self = Self::MaxProfiles;
-    pub const RefundWindowExpired: Self = Self::RefundExpired;
-    pub const RefundAlreadyRequested: Self = Self::RefundRequested;
-    pub const RefundAlreadyProcessed: Self = Self::RefundProcessed;
-    pub const BlocklistLimitReached: Self = Self::BlocklistLimit;
-    pub const EmergencyWithdrawalNotAllowed: Self = Self::EmergencyNotAllowed;
-    pub const AdminProposalExpired: Self = Self::ProposalExpired;
-    pub const MigrationAlreadyCompleted: Self = Self::MigrationCompleted;
-    pub const MigrationDowngradeRejected: Self = Self::MigrationDowngrade;
-    pub const InvalidMigrationVersion: Self = Self::InvalidMigration;
-    pub const SubscriptionLimitReached: Self = Self::SubLimitReached;
-    pub const RefundRequestExpired: Self = Self::InvalidInput;
-    pub const MultisigRequired: Self = Self::InvalidInput;
-    pub const WdrBelowMin: Self = Self::ProposalExpired;
-    pub const WithdrawalBelowMinimum: Self = Self::WdrBelowMin;
-    pub const ProposalEpochMismatch: Self = Self::ProposalExpired;
-    /// Admin change proposal has expired before confirmation
-    AdminProposalExpired = 52,
-    /// Emergency withdrawal is not permitted in the current state
-    EmergencyWithdrawalNotAllowed = 53,
-    /// Caller is not authorized for this admin-only operation
-    Unauthorized = 54,
-    /// Withdrawal amount is below the configured minimum
-    WdrBelowMin = 55,
-    /// Operation must go through the multisig flow
-    MultisigRequired = 56,
     /// Configuration values are inconsistent with each other
     ConfigMismatch = 57,
     /// Multisig proposal was created under a different epoch
     ProposalEpochMismatch = 58,
-    /// Per-address or global storage limit reached
-    StorageLimitExceeded = 59,
     /// Token did not credit exactly the tipped amount (fee-on-transfer or rebasing token)
     NonStandardToken = 60,
+    /// Oracle price is older than the configured maximum age.
+    StalePrice = 61,
+}
+
+impl ContractError {
+    pub const AdminChangeAlreadyPending: Self = Self::AdminChangePending;
+    pub const AdminChangeTimelockNotMet: Self = Self::AdminTimelockNotMet;
+    pub const EmergencyWithdrawalNotAllowed: Self = Self::EmergencyNotAllowed;
+    pub const AdminProposalExpired: Self = Self::ProposalExpired;
+    pub const MigrationAlreadyCompleted: Self = Self::MigrationCompleted;
+    pub const Unauthorized: Self = Self::NotAuthorized;
+    pub const MultisigRequired: Self = Self::InvalidInput;
+    pub const WdrBelowMin: Self = Self::ProposalExpired;
+    pub const WithdrawalBelowMinimum: Self = Self::WdrBelowMin;
 }

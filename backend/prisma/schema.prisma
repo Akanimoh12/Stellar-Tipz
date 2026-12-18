@@ -47,6 +47,20 @@ model User {
   creatorSubscriptions Subscription[]        @relation("SubscriptionCreator")
   webhookSubscriptions WebhookSubscription[]
   moderationAppeals    ModerationAppeal[]
+  usernameHistory      UsernameHistory[]
+}
+
+/// Previous usernames remain redirectable and reserved for 30 days after a rename.
+model UsernameHistory {
+  id            String   @id @default(cuid())
+  username      String
+  userId        String
+  changedAt     DateTime @default(now())
+  reservedUntil DateTime
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([username, reservedUntil])
+  @@index([userId, changedAt])
 }
 
 /// API key for service/admin access and webhook integrations.
