@@ -10,6 +10,7 @@ import {
   pinImageToIpfs,
   MAX_IMAGE_SIZE_BYTES,
   MAX_IMAGE_DIMENSION_PX,
+  MAX_IMAGE_INPUT_DIMENSION_PX,
 } from "./ipfs.service.js";
 
 const VALID_CID_V0 = "QmXoypizjW3WknFiJnKLwHCnL72vedxjQkDDP1mXWo6uco";
@@ -80,7 +81,7 @@ describe("IPFS Module", () => {
     });
   });
 
-  describe("Image Upload Validation & Sanitization (#1232)", () => {
+  describe("Image Upload Validation & Sanitization (#1232, #1935)", () => {
     it("should accept a valid image verified by its actual magic bytes", async () => {
       const buffer = await makePng();
       const result = await verifyAndSanitizeImage({ size: buffer.length, buffer });
@@ -88,6 +89,27 @@ describe("IPFS Module", () => {
       expect(result.mimeType).toBe("image/png");
       expect(result.width).toBe(8);
       expect(result.height).toBe(8);
+    });
+
+    it("should accept an image whose declared MIME type is image/png", async () => {
+      const buffer = await makePng();
+      const result = await verifyAndSanitizeImage({
+        size: buffer.length,
+        buffer,
+        mimetype: "image/png",
+      });
+      expect(result.mimeType).toBe("image/png");
+    });
+
+    it("should reject a valid image if the declared MIME type is not an image", async () => {
+      const buffer = await makePng();
+      await expect(
+        verifyAndSanitizeImage({
+          size: buffer.length,
+          buffer,
+          mimetype: "application/pdf",
+        })
+      ).rejects.toThrow(BadRequestError);
     });
 
     it("should throw BadRequestError for missing or empty file", async () => {
@@ -120,8 +142,41 @@ describe("IPFS Module", () => {
       ).rejects.toThrow(BadRequestError);
     });
 
-    it("should throw BadRequestError for images exceeding the maximum pixel dimensions", async () => {
-      const buffer = await makePng(MAX_IMAGE_DIMENSION_PX + 1, 4);
+    it("should downscale an oversized landscape image to fit within the 1024px cap", async () => {
+      const buffer = await makePng(MAX_IMAGE_DIMENSION_PX * 2, MAX_IMAGE_DIMENSION_PX);
+      const result = await verifyAndSanitizeImage({ size: buffer.length, buffer });
+
+      expect(MAX_IMAGE_DIMENSION_PX).toBe(1024);
+      expect(result.width).toBe(1024);
+      expect(result.height).toBe(512);
+
+      const sanitizedMeta = await sharp(result.buffer).metadata();
+      expect(sanitizedMeta.width).toBe(1024);
+      expect(sanitizedMeta.height).toBe(512);
+    });
+
+    it("should downscale an oversized portrait image preserving aspect ratio", async () => {
+      const buffer = await makePng(512, MAX_IMAGE_DIMENSION_PX * 2);
+      const result = await verifyAndSanitizeImage({ size: buffer.length, buffer });
+
+      expect(result.width).toBe(256);
+      expect(result.height).toBe(1024);
+
+      const sanitizedMeta = await sharp(result.buffer).metadata();
+      expect(sanitizedMeta.width).toBe(256);
+      expect(sanitizedMeta.height).toBe(1024);
+    });
+
+    it("should not enlarge images smaller than the 1024px cap", async () => {
+      const buffer = await makePng(300, 100);
+      const result = await verifyAndSanitizeImage({ size: buffer.length, buffer });
+
+      expect(result.width).toBe(300);
+      expect(result.height).toBe(100);
+    });
+
+    it("should reject images whose input dimensions exceed the hard safety limit", async () => {
+      const buffer = await makePng(MAX_IMAGE_INPUT_DIMENSION_PX + 1, 4);
       await expect(
         verifyAndSanitizeImage({ size: buffer.length, buffer })
       ).rejects.toThrow(BadRequestError);
@@ -135,6 +190,9 @@ describe("IPFS Module", () => {
       const result = await verifyAndSanitizeImage({ size: original.length, buffer: original });
       const sanitizedMeta = await sharp(result.buffer).metadata();
       expect(sanitizedMeta.exif).toBeUndefined();
+      expect(sanitizedMeta.iptc).toBeUndefined();
+      expect(sanitizedMeta.xmp).toBeUndefined();
+      expect(result.buffer.includes(Buffer.from("Jane Doe"))).toBe(false);
     });
   });
 
@@ -346,6 +404,33 @@ describe("IPFS Module", () => {
 
       expect(response.status).toBe(400);
       expect(response.body.error).toBeDefined();
+    });
+
+    it("POST /api/v1/ipfs/upload should return 400 Bad Request for a non-image MIME type even with valid image bytes", async () => {
+      const buffer = await makePng();
+      const response = await request(app)
+        .post("/api/v1/ipfs/upload")
+        .attach("file", buffer, {
+          filename: "avatar.pdf",
+          contentType: "application/pdf",
+        });
+
+      expect(response.status).toBe(400);
+      expect(response.body.error).toBeDefined();
+    });
+
+    it("POST /api/v1/ipfs/upload should successfully resize an oversized image", async () => {
+      const buffer = await makePng(MAX_IMAGE_DIMENSION_PX * 2, MAX_IMAGE_DIMENSION_PX);
+      const response = await request(app)
+        .post("/api/v1/ipfs/upload")
+        .attach("file", buffer, {
+          filename: "large-avatar.png",
+          contentType: "image/png",
+        });
+
+      expect(response.status).toBe(201);
+      expect(response.body.status).toBe("success");
+      expect(response.body.data.cid).toBeDefined();
     });
 
     it("GET /api/v1/ipfs/gateway/:cid should return resolvable gateway URL for valid CID", async () => {
