@@ -57,6 +57,9 @@ pub fn calculate_fee(amount: i128, fee_bps: u32) -> Result<(i128, i128), Contrac
         .checked_sub(fee)
         .ok_or(ContractError::OverflowError)?;
 
+    // Internal consistency check only: never runs in the release WASM shipped
+    // on-chain, since `debug` is not part of the default feature set (#1878).
+    #[cfg(feature = "debug")]
     debug_assert_eq!(fee + net, amount);
 
     Ok((fee, net))
