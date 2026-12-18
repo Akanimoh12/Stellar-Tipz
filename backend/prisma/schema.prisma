@@ -320,6 +320,28 @@ model Subscription {
   @@index([nextChargeAt])
   @@index([status, nextChargeAt])
   @@index([status, nextChargeRetryAt])
+  charges       SubscriptionCharge[]
+}
+
+enum SubscriptionChargeStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+/// Idempotency ledger for the subscription charge worker: at most one row per
+/// (subscriptionId, periodStart), so a retried job cannot charge a period twice.
+model SubscriptionCharge {
+  id             String                   @id @default(cuid())
+  subscriptionId String
+  subscription   Subscription             @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  periodStart    DateTime
+  status         SubscriptionChargeStatus @default(PENDING)
+  attempts       Int                      @default(1)
+  createdAt      DateTime                 @default(now())
+  updatedAt      DateTime                 @updatedAt
+
+  @@unique([subscriptionId, periodStart])
 }
 
 enum WebhookSubscriptionStatus {

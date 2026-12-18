@@ -2,6 +2,7 @@ import { Worker } from 'bullmq';
 import { bullConnection } from '../db/redis.js';
 import { prisma } from '../db/prisma.js';
 import { logger } from '../common/utils/logger.js';
+import { isUniqueConstraintViolation } from '../common/utils/prisma-errors.js';
 import { config } from '../config/index.js';
 import { createSystemNotification } from '../modules/notifications/notifications.service.js';
 import { chargeSubscriptionOnChain } from '../modules/subscriptions/subscriptions.service.js';
@@ -109,6 +110,39 @@ async function claimSubscription(sub: DueSubscription, now: Date): Promise<boole
   return result.count === 1;
 }
 
+/**
+ * Reserves the (subscriptionId, periodStart) ledger row before any on-chain
+ * submission. The unique key makes the reservation atomic across workers and
+ * retries. Returns false when the period was already charged, or when a prior
+ * attempt's outcome is unknown (PENDING): resubmitting then could double charge.
+ */
+async function reserveChargePeriod(sub: DueSubscription): Promise<boolean> {
+  const key = { subscriptionId: sub.id, periodStart: sub.nextChargeAt };
+  try {
+    await prisma.subscriptionCharge.create({ data: { ...key, status: 'PENDING' } });
+    return true;
+  } catch (err) {
+    if (!isUniqueConstraintViolation(err)) throw err;
+  }
+
+  // A previous attempt failed definitively (dunning retry): reopen it atomically.
+  const reopened = await prisma.subscriptionCharge.updateMany({
+    where: { ...key, status: 'FAILED' },
+    data: { status: 'PENDING', attempts: { increment: 1 } },
+  });
+  return reopened.count === 1;
+}
+
+async function settleChargePeriod(
+  sub: DueSubscription,
+  status: 'SUCCEEDED' | 'FAILED',
+): Promise<void> {
+  await prisma.subscriptionCharge.updateMany({
+    where: { subscriptionId: sub.id, periodStart: sub.nextChargeAt, status: 'PENDING' },
+    data: { status },
+  });
+}
+
 async function persistFailure(
   sub: DueSubscription,
   now: Date,
@@ -189,9 +223,18 @@ export async function processDueSubscriptions(
         continue;
       }
 
+      if (!(await reserveChargePeriod(sub))) {
+        logger.warn(
+          { subscriptionId: sub.id, periodStart: sub.nextChargeAt },
+          'Billing period already charged or in flight; skipping to avoid a double charge',
+        );
+        continue;
+      }
+
       try {
         await charge(sub.tipper.stellarAddress, sub.creator.stellarAddress);
       } catch (err) {
+        await settleChargePeriod(sub, 'FAILED');
         failed += 1;
         const failure = classifySubscriptionChargeFailure(err);
         observeSubscriptionCharge('job', classifySubscriptionFailure(failure.code), {
@@ -220,6 +263,8 @@ export async function processDueSubscriptions(
         );
         continue;
       }
+
+      await settleChargePeriod(sub, 'SUCCEEDED');
 
       // The indexer owns confirmed billing periods and clears dunning state.
       // Retain the claim until projection (or claim expiry) to prevent duplicate

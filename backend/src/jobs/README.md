@@ -63,6 +63,18 @@ await myQueue.add(
 
 ## Subscription charge dunning
 
+### Idempotency per billing period
+
+Before submitting, the worker reserves a `SubscriptionCharge` ledger row keyed by
+the unique pair `(subscriptionId, periodStart)` (`periodStart` is the due
+`nextChargeAt`). A retried job (after a crash, an expired claim, or a BullMQ
+retry) therefore cannot charge the same period twice:
+
+- `SUCCEEDED` row: the period is skipped.
+- `PENDING` row: a previous attempt has an unknown outcome, so it is skipped
+  rather than risking a double charge. Reconcile stuck rows manually.
+- `FAILED` row: reopened atomically so dunning retries can charge again.
+
 The subscription sweep submits the real on-chain
 `execute_due_subscription(subscriber, creator)` operation. It never creates a
 synthetic confirmed tip; indexed contract events remain the source of truth for
