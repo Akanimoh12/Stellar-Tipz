@@ -260,6 +260,55 @@ fn test_streak_breaks_after_gap() {
 }
 
 #[test]
+fn test_streak_reset_event_emitted() {
+    let (env, client, contract_id, tipper, creator, _sac) = setup_env();
+
+    // Build up a 7-day streak, then break it with a gap.
+    for day in 0..7 {
+        send_daily_tip(&env, &client, &tipper, &creator, day);
+    }
+    send_daily_tip(&env, &client, &tipper, &creator, 9);
+
+    let streak = client.get_streak(&tipper, &creator);
+    assert_eq!(streak.current, 1);
+    assert_eq!(streak.longest, 7);
+
+    env.as_contract(&contract_id, || {
+        let events = env.events().all();
+        let reset_events: Vec<_> = events
+            .iter()
+            .filter(|e| {
+                e.1.len() >= 2
+                    && soroban_sdk::symbol_short!("streak").to_val().shallow_eq(&e.1.get(0).unwrap())
+                    && soroban_sdk::symbol_short!("reset").to_val().shallow_eq(&e.1.get(1).unwrap())
+            })
+            .collect();
+        assert_eq!(reset_events.len(), 1, "exactly one streak reset event should be emitted");
+    });
+}
+
+#[test]
+fn test_streak_reset_not_emitted_on_first_tip() {
+    let (env, client, contract_id, tipper, creator, _sac) = setup_env();
+
+    // A supporter's very first tip has no prior streak to break.
+    send_daily_tip(&env, &client, &tipper, &creator, 0);
+
+    env.as_contract(&contract_id, || {
+        let events = env.events().all();
+        let reset_events: Vec<_> = events
+            .iter()
+            .filter(|e| {
+                e.1.len() >= 2
+                    && soroban_sdk::symbol_short!("streak").to_val().shallow_eq(&e.1.get(0).unwrap())
+                    && soroban_sdk::symbol_short!("reset").to_val().shallow_eq(&e.1.get(1).unwrap())
+            })
+            .collect();
+        assert!(reset_events.is_empty(), "no reset event on the first-ever tip");
+    });
+}
+
+#[test]
 fn test_milestone_365_days() {
     let (env, client, contract_id, tipper, creator, _sac) = setup_env();
 
