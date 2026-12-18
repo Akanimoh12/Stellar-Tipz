@@ -658,3 +658,14 @@ model WithdrawalStatusEvent {
 
   @@index([withdrawalId, createdAt])
 }
+
+/// Server-driven feature flag (issue #1927). A user is in the rollout when
+/// `enabled` and hash(key:userId) % 100 < rolloutPercentage.
+model FeatureFlag {
+  key               String   @id
+  description       String?
+  enabled           Boolean  @default(false)
+  rolloutPercentage Int      @default(100)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}

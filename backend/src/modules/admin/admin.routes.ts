@@ -3,6 +3,7 @@ import { requireAuth, requireRole } from '../../modules/auth/auth.middleware.js'
 import { env } from '../../config/env.js'
 import { mergeOpenApiPaths } from '../../docs/openapi.js'
 import { ADMIN_ROLE, auditAdminAction } from './admin.middleware.js'
+import { adminFlagsRouter } from '../flags/flags.routes.js'
 import * as adminController from './admin.controller.js'
 
 export const adminRouter = Router()
@@ -34,6 +35,8 @@ adminRouter.post('/audit-log', ...adminGuard, adminController.createAuditLogCont
 // Manual-job service writes a detailed success/failure audit entry including
 // the operator, parameters, outcome and job id, so do not double-log here.
 adminRouter.post('/jobs/:name/trigger', ...adminGuard, adminController.triggerManualJobController)
+
+adminRouter.use('/flags', adminFlagsRouter)
 
 const base = `${env.API_BASE_PATH}/admin`
 

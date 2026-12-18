@@ -9,6 +9,7 @@ import { creditRouter } from '../modules/credit/credit.routes.js';
 import { discoveryRouter } from '../modules/discovery/discovery.routes.js';
 import { emailRouter } from '../modules/email/email.routes.js';
 import { financialRouter } from '../modules/financial/index.js';
+import { flagsRouter } from '../modules/flags/flags.routes.js';
 import { goalsRouter } from '../modules/goals/goals.routes.js';
 import { registerGoalsDocs } from '../modules/goals/goals.openapi.js';
 import { ipfsRouter } from '../modules/ipfs/ipfs.routes.js';
@@ -64,6 +65,7 @@ export function createV1Router(): Router {
   router.use('/refunds', refundsRouter);
   router.use('/streaks', streaksRouter);
   router.use('/api-keys', apiKeysRouter);
+  router.use('/flags', flagsRouter);
   router.use('/admin', adminRouter);
   router.use('/discover', discoveryRouter);
   router.use('/stats', statsRouter);
