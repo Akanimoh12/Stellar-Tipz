@@ -64,6 +64,20 @@ pub fn emit_verification_revoked(env: &Env, creator: &Address) {
     );
 }
 
+/// Topics : `("verify", "changed")`
+/// Data   : `(1, creator: Address, verified: bool, by: Address)`
+///
+/// Generic notification fired whenever a creator's verification status flips
+/// (grant or revoke), so indexers and audit trails can track the change
+/// without having to distinguish between the more specific verification
+/// events above.
+pub fn emit_verification_changed(env: &Env, creator: &Address, verified: bool, by: &Address) {
+    env.events().publish(
+        (symbol_short!("verify"), symbol_short!("changed")),
+        (1u32, creator.clone(), verified, by.clone()),
+    );
+}
+
 // ── Subscription events ──────────────────────────────────────────────────────
 
 /// Topics : `("sub", "created")`

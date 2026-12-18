@@ -67,6 +67,7 @@ pub fn request_verification(
 ///
 /// # Parameters
 /// - `env` – Soroban environment
+/// - `caller` – address of the admin approving the request
 /// - `creator` – address of the creator to verify
 /// - `verification_type` – type of verification to grant
 ///
@@ -79,6 +80,7 @@ pub fn request_verification(
 /// - [`ContractError::AlreadyVerified`] – creator is already verified
 pub fn approve_verification(
     env: &Env,
+    caller: Address,
     creator: Address,
     verification_type: VerificationType,
 ) -> Result<(), ContractError> {
@@ -104,6 +106,7 @@ pub fn approve_verification(
     storage::set_profile(env, &profile);
     storage::remove_verification_request(env, &creator);
     events::emit_verification_approved(env, &creator, &verification_type);
+    events::emit_verification_changed(env, &creator, true, &caller);
 
     Ok(())
 }
@@ -112,6 +115,7 @@ pub fn approve_verification(
 ///
 /// # Parameters
 /// - `env` – Soroban environment
+/// - `caller` – address of the admin revoking verification
 /// - `creator` – address of the creator to revoke verification from
 ///
 /// # Returns
@@ -121,7 +125,7 @@ pub fn approve_verification(
 /// - [`ContractError::Unauthorized`] – caller is not admin
 /// - [`ContractError::NotRegistered`] – creator has no profile
 /// - [`ContractError::NotVerified`] – creator is not verified
-pub fn revoke_verification(env: &Env, creator: Address) -> Result<(), ContractError> {
+pub fn revoke_verification(env: &Env, caller: Address, creator: Address) -> Result<(), ContractError> {
     storage::extend_instance_ttl(env);
 
     if !storage::has_profile(env, &creator) {
@@ -143,6 +147,7 @@ pub fn revoke_verification(env: &Env, creator: Address) -> Result<(), ContractEr
 
     storage::set_profile(env, &profile);
     events::emit_verification_revoked(env, &creator);
+    events::emit_verification_changed(env, &creator, false, &caller);
 
     Ok(())
 }

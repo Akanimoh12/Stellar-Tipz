@@ -751,6 +751,7 @@ following catalogue documents every event type and its version:
 | `verify, requested` | `(1, creator: Address, verification_type: VerificationType)` — version 1 | Emitted when verification is requested |
 | `verify, approved` | `(1, creator: Address, verification_type: VerificationType)` — version 1 | Emitted when verification is approved |
 | `verify, revoked` | `(1, creator: Address)` — version 1 | Emitted when verification is revoked |
+| `verify, changed` | `(1, creator: Address, verified: bool, by: Address)` — version 1 | Emitted whenever a creator's verification status flips (grant or revoke), alongside the specific `verify, approved`/`verify, revoked` events, for indexers tracking the verified flag and audit trail |
 | `sub, created` | `(1, subscriber: Address, creator: Address, amount: i128, interval_days: u32)` — version 1 | Emitted when a subscription is created |
 | `sub, cancel` | `(1, subscriber: Address, creator: Address)` — version 1 | Emitted when a subscription is cancelled |
 | `sub, exec` | `(1, subscriber: Address, creator: Address, amount: i128)` — version 1 | Emitted when a subscription is executed |

@@ -1,7 +1,8 @@
 #![cfg(test)]
 
 use soroban_sdk::{
-    testutils::{Address as _, Ledger as _},
+    symbol_short,
+    testutils::{Address as _, Events, Ledger as _},
     Address, Env, String,
 };
 
@@ -74,4 +75,57 @@ fn test_domain_reverification_expires_stale_verification() {
 
     let profile = client.get_profile(&creator).profile;
     assert!(!profile.domain_verified);
+}
+
+#[test]
+fn test_approve_verification_emits_verification_changed_event() {
+    let (env, client, creator, admin) = setup_env();
+
+    client.approve_verification(
+        &admin,
+        &creator,
+        &crate::types::VerificationType::Identity,
+    );
+
+    let profile = client.get_profile(&creator).profile;
+    assert!(profile.verification.is_verified);
+
+    let all = env.events().all();
+    let changed = all.iter().find(|(_, topics, _)| {
+        topics.len() == 2
+            && symbol_short!("verify").to_val().shallow_eq(&topics.get(0).unwrap())
+            && symbol_short!("changed").to_val().shallow_eq(&topics.get(1).unwrap())
+    });
+    let (_, _, data) = changed.expect("verify.changed event should be emitted on approval");
+    let payload: (u32, Address, bool, Address) = soroban_sdk::FromVal::from_val(&env, &data);
+    assert_eq!(payload.1, creator);
+    assert!(payload.2);
+    assert_eq!(payload.3, admin);
+}
+
+#[test]
+fn test_revoke_verification_emits_verification_changed_event() {
+    let (env, client, creator, admin) = setup_env();
+
+    client.approve_verification(
+        &admin,
+        &creator,
+        &crate::types::VerificationType::Identity,
+    );
+    client.revoke_verification(&admin, &creator);
+
+    let profile = client.get_profile(&creator).profile;
+    assert!(!profile.verification.is_verified);
+
+    let all = env.events().all();
+    let changed = all.iter().rev().find(|(_, topics, _)| {
+        topics.len() == 2
+            && symbol_short!("verify").to_val().shallow_eq(&topics.get(0).unwrap())
+            && symbol_short!("changed").to_val().shallow_eq(&topics.get(1).unwrap())
+    });
+    let (_, _, data) = changed.expect("verify.changed event should be emitted on revoke");
+    let payload: (u32, Address, bool, Address) = soroban_sdk::FromVal::from_val(&env, &data);
+    assert_eq!(payload.1, creator);
+    assert!(!payload.2);
+    assert_eq!(payload.3, admin);
 }

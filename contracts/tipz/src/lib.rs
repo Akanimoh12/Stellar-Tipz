@@ -939,7 +939,7 @@ impl TipzContract {
         verification_type: crate::types::VerificationType,
     ) -> Result<(), ContractError> {
         caller.require_auth();
-        verification::approve_verification(&env, creator, verification_type)
+        verification::approve_verification(&env, caller, creator, verification_type)
     }
 
     pub fn revoke_verification(
@@ -948,7 +948,7 @@ impl TipzContract {
         creator: Address,
     ) -> Result<(), ContractError> {
         caller.require_auth();
-        verification::revoke_verification(&env, creator)
+        verification::revoke_verification(&env, caller, creator)
     }
 
     pub fn get_verification_status(

@@ -988,7 +988,7 @@ fn approve_verification(env: Env, caller: Address, creator: Address, verificatio
 ```
 
 **Auth**: Require from `caller`
-**Events**: `("verify", "approved")` → `(creator, verification_type)`
+**Events**: `("verify", "approved")` → `(creator, verification_type)`, `("verify", "changed")` → `(creator, verified: true, by: caller)`
 
 ---
 
@@ -1001,7 +1001,7 @@ fn revoke_verification(env: Env, caller: Address, creator: Address) -> Result<()
 ```
 
 **Auth**: Require from `caller`
-**Events**: `("verify", "revoked")` → `(creator)`
+**Events**: `("verify", "revoked")` → `(creator)`, `("verify", "changed")` → `(creator, verified: false, by: caller)`
 
 ---
 
@@ -1568,6 +1568,7 @@ fn is_profile_inactive_eligible(env: Env, address: Address) -> bool
 | `("verify", "requested")` | `(creator, verification_type)` | Creator requests verification |
 | `("verify", "approved")` | `(creator, verification_type)` | Verification approved by admin |
 | `("verify", "revoked")` | `(creator)` | Verification revoked |
+| `("verify", "changed")` | `(creator, verified, by)` | Verification status flipped (grant or revoke) |
 
 ### Batch Events
 
