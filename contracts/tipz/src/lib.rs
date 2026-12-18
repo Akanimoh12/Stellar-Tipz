@@ -536,6 +536,23 @@ impl TipzContract {
         storage::get_credit_staleness_threshold(&env)
     }
 
+    /// Configure the maximum age of a token oracle price in ledgers.
+    pub fn set_max_price_age_ledgers(
+        env: Env,
+        caller: Address,
+        max_age_ledgers: u32,
+    ) -> Result<(), ContractError> {
+        storage::extend_instance_ttl(&env);
+        admin::require_admin(&env, &caller)?;
+        storage::set_oracle_max_price_age_ledgers(&env, max_age_ledgers);
+        Ok(())
+    }
+
+    /// Return the maximum accepted token oracle price age in ledgers.
+    pub fn get_max_price_age_ledgers(env: Env) -> u32 {
+        storage::get_oracle_max_price_age_ledgers(&env)
+    }
+
     /// Return the current supporter streak for a `(supporter, creator)` pair.
     pub fn get_streak(
         env: Env,
@@ -738,6 +755,7 @@ impl TipzContract {
             is_initialized: storage::is_initialized(&env),
             version: storage::get_version(&env),
             subscription_limit: storage::get_subscription_limit(&env),
+            max_price_age_ledgers: storage::get_oracle_max_price_age_ledgers(&env),
         })
     }
 

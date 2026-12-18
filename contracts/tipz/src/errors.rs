@@ -74,6 +74,10 @@ pub enum ContractError {
     RefundRequestExpired = 50,
     /// Profile is inactive beyond the cleanup threshold
     ProfileInactive = 51,
+    /// Storage limit exceeded for variable-size entry
+    StorageLimitExceeded = 59,
+    /// Username is reserved and cannot be registered
+    ReservedUsername = 61,
     /// Admin change proposal has expired before confirmation
     AdminProposalExpired = 52,
     /// Emergency withdrawal is not permitted in the current state
@@ -88,10 +92,20 @@ pub enum ContractError {
     ConfigMismatch = 57,
     /// Multisig proposal was created under a different epoch
     ProposalEpochMismatch = 58,
-    /// Per-address or global storage limit reached
-    StorageLimitExceeded = 59,
     /// Token did not credit exactly the tipped amount (fee-on-transfer or rebasing token)
     NonStandardToken = 60,
-    /// Username is reserved and cannot be registered
-    ReservedUsername = 61,
+    /// Oracle price is older than the configured maximum age.
+    StalePrice = 62,
+}
+
+impl ContractError {
+    pub const AdminChangeAlreadyPending: Self = Self::AdminChangePending;
+    pub const AdminChangeTimelockNotMet: Self = Self::AdminTimelockNotMet;
+    pub const EmergencyWithdrawalNotAllowed: Self = Self::EmergencyNotAllowed;
+    pub const AdminProposalExpired: Self = Self::ProposalExpired;
+    pub const MigrationAlreadyCompleted: Self = Self::MigrationCompleted;
+    pub const Unauthorized: Self = Self::NotAuthorized;
+    pub const MultisigRequired: Self = Self::InvalidInput;
+    pub const WdrBelowMin: Self = Self::ProposalExpired;
+    pub const WithdrawalBelowMinimum: Self = Self::WdrBelowMin;
 }

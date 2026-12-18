@@ -94,6 +94,7 @@ export const CONTRACT_ERROR_CODES: Record<number, string> = {
   59: "A storage limit has been reached. Please try again later or contact support.", // StorageLimitExceeded
   60: "This token charges a transfer fee or does not transfer the exact amount, so it cannot be used for tips. Please use a standard token.", // NonStandardToken
   61: "This username is reserved. Please choose a different username.", // ReservedUsername
+  62: "The token oracle price is stale. Please try again after a fresh price is available.", // StalePrice
 };
 
 /**

@@ -40,6 +40,7 @@ vi.mock('../src/modules/og/ogRenderer.js', () => ({
 }));
 
 import { createApp } from '../src/app.js';
+import { prisma } from '../src/db/prisma.js';
 
 describe('Security headers — explicit configuration (issues #079, #080, #066)', () => {
   // Helper to fetch headers from a path
@@ -187,6 +188,40 @@ describe('Security headers — explicit configuration (issues #079, #080, #066)'
         expect(csp).toContain('https://example.com/csp-report');
       } finally {
         (env as Record<string, unknown>).CSP_REPORT_URI = original;
+      }
+    });
+  });
+
+  describe('Security headers cover success, 404, and 500 responses (#1888)', () => {
+    it('sets the required headers on every API response class', async () => {
+      const previousNodeEnv = env.NODE_ENV;
+      try {
+        // HSTS is intentionally production-only, so exercise the complete
+        // production header policy here.
+        (env as Record<string, unknown>).NODE_ENV = 'production';
+        const app = createApp();
+
+        vi.mocked(prisma.user.findUnique).mockRejectedValueOnce(new Error('forced test failure'));
+
+        const responses = [
+          await request(app).get('/api/v1/docs/openapi.json'),
+          await request(app).get('/api/v1/route-that-does-not-exist'),
+          await request(app)
+            .get('/api/v1/profiles/by-username/header-test-error')
+            .expect(500),
+        ];
+
+        expect(responses[0].status).toBe(200);
+        expect(responses[1].status).toBe(404);
+        expect(responses[2].status).toBe(500);
+
+        for (const response of responses) {
+          expect(response.headers['strict-transport-security']).toContain('max-age=31536000');
+          expect(response.headers['x-content-type-options']).toBe('nosniff');
+          expect(response.headers['content-security-policy']).toMatch(/frame-ancestors[^;]+/);
+        }
+      } finally {
+        (env as Record<string, unknown>).NODE_ENV = previousNodeEnv;
       }
     });
   });

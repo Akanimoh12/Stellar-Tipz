@@ -225,6 +225,7 @@ pub fn execute_due_subscription(
         );
     }
 
+    storage::bump_subscription_ttl(env, &subscriber, &creator);
     Ok(())
 }
 

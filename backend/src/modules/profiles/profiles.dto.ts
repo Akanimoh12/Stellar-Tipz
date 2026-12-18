@@ -21,6 +21,15 @@ export interface ProfileResponseDto {
   totalReceived: string;
 }
 
+/** Response returned when a profile is requested by a recently released username. */
+export interface UsernameRedirectDto {
+  redirected: true;
+  fromUsername: string;
+  toUsername: string;
+  redirectTo: ProfileResponseDto;
+  changedAt: string;
+}
+
 /** Paginated list of profiles. */
 export interface PaginatedProfilesDto {
   profiles: ProfileResponseDto[];

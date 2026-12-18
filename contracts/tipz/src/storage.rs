@@ -211,6 +211,8 @@ pub enum ExtendedDataKey {
     TokenOracleAddress(Address),
     /// Last known oracle price for a token (#1184).
     TokenOraclePrice(Address),
+    /// Maximum accepted oracle price age in ledgers (#1881).
+    OracleMaxPriceAgeLedgers,
     /// Accumulated streak bonus points for a creator.
     CreatorStreakBonus(Address),
 }

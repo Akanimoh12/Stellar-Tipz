@@ -19,6 +19,7 @@ import {
   uploadProfileImageSchema,
 } from "./profiles.schema.js";
 import type { AuthPayload } from "../auth/auth.types.js";
+import { env } from "../../config/env.js";
 import { sendWithEtag } from "../../common/utils/etag.js";
 
 /**
@@ -79,6 +80,16 @@ export async function getProfileByUsernameController(
   try {
     const { username } = usernameSchema.parse(req.params);
     const profile = await getProfileByUsername(username);
+    if ("redirected" in profile && profile.redirected) {
+      res
+        .status(301)
+        .set(
+          "Location",
+          `${env.API_BASE_PATH}/profiles/by-username/${encodeURIComponent(profile.redirectTo.username ?? "")}`,
+        )
+        .json({ data: profile });
+      return;
+    }
     sendWithEtag(req, res, profile);
   } catch (error) {
     if (error instanceof z.ZodError) {
