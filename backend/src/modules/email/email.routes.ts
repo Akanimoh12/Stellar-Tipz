@@ -6,12 +6,29 @@ import * as emailController from './email.controller.js';
 
 export const emailRouter = Router();
 
+// Unsubscribe links are opened from an inbox, so they authenticate by signed token only.
+emailRouter.get('/unsubscribe', emailController.unsubscribe);
+emailRouter.post('/unsubscribe', emailController.unsubscribe);
+
 emailRouter.use(requireAuth);
 emailRouter.post('/notifications', emailController.send);
 
 const base = `${env.API_BASE_PATH}/email`;
 
 mergeOpenApiPaths({
+  [`${base}/unsubscribe`]: {
+    get: {
+      tags: ['Email'],
+      summary: 'Unsubscribe from the weekly earnings digest',
+      description:
+        'Public endpoint linked from the weekly earnings digest email. The signed token identifies the user; no bearer token is needed. POST is accepted for one-click unsubscribe.',
+      parameters: [{ name: 'token', in: 'query', required: true, schema: { type: 'string' } }],
+      responses: {
+        '200': { description: 'Weekly digest disabled' },
+        '400': { description: 'Missing or invalid token' },
+      },
+    },
+  },
   [`${base}/notifications`]: {
     post: {
       tags: ['Email'],

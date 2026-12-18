@@ -39,5 +39,7 @@ export interface NotificationPreferenceResponse {
   tipReceived: boolean;
   goalReached: boolean;
   subscriptionCharged: boolean;
+  weeklyDigest: boolean;
+  digestEmail: string | null;
   updatedAt: string;
 }

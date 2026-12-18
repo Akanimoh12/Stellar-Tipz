@@ -528,6 +528,10 @@ model NotificationPreference {
   payoutFailed Boolean @default(true)
   batchingEnabled Boolean @default(false)
   batchingWindowSeconds Int @default(300)
+  /// Address the weekly earnings digest is sent to; no digest without one (issue #1909).
+  digestEmail String?
+  /// Opt-out switch for the weekly earnings digest, cleared by its unsubscribe link (issue #1909).
+  weeklyDigest Boolean @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
