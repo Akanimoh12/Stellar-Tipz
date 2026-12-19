@@ -3,6 +3,7 @@ import { requireAuth, requireRole } from '../../modules/auth/auth.middleware.js'
 import { env } from '../../config/env.js'
 import { mergeOpenApiPaths } from '../../docs/openapi.js'
 import { ADMIN_ROLE, auditAdminAction } from './admin.middleware.js'
+import { adminFlagsRouter } from '../flags/flags.routes.js'
 import * as adminController from './admin.controller.js'
 import { adminConfigRouter } from './config.routes.js'
 
@@ -38,6 +39,7 @@ adminRouter.post('/jobs/:name/trigger', ...adminGuard, adminController.triggerMa
 
 // Contract config, maintenance mode and the config audit log (issues #1922, #1923).
 adminRouter.use('/config', adminConfigRouter)
+adminRouter.use('/flags', adminFlagsRouter)
 
 const base = `${env.API_BASE_PATH}/admin`
 

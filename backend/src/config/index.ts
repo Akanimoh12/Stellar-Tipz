@@ -87,11 +87,33 @@ export const config = {
     bearerToken: env.X_API_BEARER_TOKEN,
     baseUrl: env.X_API_BASE_URL,
     metricsRefreshCron: env.X_METRICS_REFRESH_CRON,
+    oauthClientId: env.X_OAUTH_CLIENT_ID,
+    oauthClientSecret: env.X_OAUTH_CLIENT_SECRET,
+  },
+
+  jobs: {
+    scheduleJitterMs: env.JOB_SCHEDULE_JITTER_SECONDS * 1000,
+    scheduleOffsetsMs: Object.fromEntries(
+      Object.entries(env.JOB_SCHEDULE_OFFSETS_SECONDS).map(([key, seconds]) => [key, seconds * 1000]),
+    ) as Record<string, number>,
+  },
+
+  og: {
+    cacheTtlSeconds: env.OG_CACHE_TTL_SECONDS,
+    timeoutMs: env.OG_RENDER_TIMEOUT_MS,
   },
 
   ipfs: {
     apiUrl: env.IPFS_API_URL,
     gatewayUrl: env.IPFS_GATEWAY_URL,
+    secondaryApiUrl: env.IPFS_SECONDARY_API_URL,
+    secondaryApiToken: env.IPFS_SECONDARY_API_TOKEN,
+    secondaryGatewayUrl: env.IPFS_SECONDARY_GATEWAY_URL,
+  },
+
+  health: {
+    redisLatencyDegradedMs: env.HEALTH_REDIS_LATENCY_DEGRADED_MS,
+    redisMemoryDegradedRatio: env.HEALTH_REDIS_MEMORY_DEGRADED_RATIO,
   },
 
   realtime: {

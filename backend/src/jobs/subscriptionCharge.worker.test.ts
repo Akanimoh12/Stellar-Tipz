@@ -1,6 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { mockFindMany, mockUpdateMany, mockCharge, mockSystemNotification } = vi.hoisted(() => ({
+const {
+  mockFindMany,
+  mockUpdateMany,
+  mockCharge,
+  mockSystemNotification,
+  mockLedgerCreate,
+  mockLedgerUpdateMany,
+} = vi.hoisted(() => ({
+  mockLedgerCreate: vi.fn(),
+  mockLedgerUpdateMany: vi.fn(),
   mockFindMany: vi.fn(),
   mockUpdateMany: vi.fn(),
   mockCharge: vi.fn(),
@@ -12,6 +21,10 @@ vi.mock('../db/prisma.js', () => ({
     subscription: {
       findMany: mockFindMany,
       updateMany: mockUpdateMany,
+    },
+    subscriptionCharge: {
+      create: mockLedgerCreate,
+      updateMany: mockLedgerUpdateMany,
     },
   },
 }));
@@ -27,6 +40,7 @@ vi.mock('../modules/notifications/notifications.service.js', () => ({
   createSystemNotification: mockSystemNotification,
 }));
 
+import { Prisma } from '@prisma/client';
 import {
   getNextDunningRetryAt,
   processDueSubscriptions,
@@ -75,6 +89,8 @@ describe('processDueSubscriptions', () => {
     vi.clearAllMocks();
     mockFindMany.mockResolvedValue([]);
     mockUpdateMany.mockResolvedValue({ count: 1 });
+    mockLedgerCreate.mockResolvedValue({});
+    mockLedgerUpdateMany.mockResolvedValue({ count: 1 });
     mockCharge.mockResolvedValue(undefined);
     mockSystemNotification.mockResolvedValue({});
   });
@@ -355,5 +371,96 @@ describe('processDueSubscriptions — business metrics (#1348)', () => {
     expect(await series('tipz_subscription_charges_total')).toEqual([
       { labels: { source: 'job', result: 'system_error', failure_code: 'PERSIST_ERROR' }, value: 1 },
     ]);
+  });
+});
+
+describe('processDueSubscriptions idempotency per billing period', () => {
+  const duplicateKey = () =>
+    new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+      code: 'P2002',
+      clientVersion: 'test',
+    });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockFindMany.mockResolvedValue([subscription()]);
+    mockUpdateMany.mockResolvedValue({ count: 1 });
+    mockLedgerCreate.mockResolvedValue({});
+    mockLedgerUpdateMany.mockResolvedValue({ count: 1 });
+    mockCharge.mockResolvedValue(undefined);
+    mockSystemNotification.mockResolvedValue({});
+  });
+
+  it('reserves (subscriptionId, periodStart) before charging and marks it SUCCEEDED', async () => {
+    await processDueSubscriptions({ now: NOW });
+
+    expect(mockLedgerCreate).toHaveBeenCalledWith({
+      data: { subscriptionId: 'sub_01', periodStart: DUE, status: 'PENDING' },
+    });
+    expect(mockLedgerCreate.mock.invocationCallOrder[0]).toBeLessThan(
+      mockCharge.mock.invocationCallOrder[0],
+    );
+    expect(mockLedgerUpdateMany).toHaveBeenLastCalledWith({
+      where: { subscriptionId: 'sub_01', periodStart: DUE, status: 'PENDING' },
+      data: { status: 'SUCCEEDED' },
+    });
+  });
+
+  it('does not charge twice when the job retries after a successful submission', async () => {
+    await processDueSubscriptions({ now: NOW });
+    expect(mockCharge).toHaveBeenCalledTimes(1);
+
+    // Retry: the claim has expired so the sub is due again, but the ledger row exists as SUCCEEDED.
+    mockLedgerCreate.mockRejectedValue(duplicateKey());
+    mockLedgerUpdateMany.mockResolvedValue({ count: 0 });
+    const retry = await processDueSubscriptions({ now: new Date(NOW.getTime() + 20 * 60 * 1000) });
+
+    expect(retry).toEqual({ processed: 0, failed: 0 });
+    expect(mockCharge).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not resubmit while a prior attempt is still PENDING (unknown outcome)', async () => {
+    mockLedgerCreate.mockRejectedValue(duplicateKey());
+    mockLedgerUpdateMany.mockResolvedValue({ count: 0 });
+
+    await processDueSubscriptions({ now: NOW });
+
+    expect(mockCharge).not.toHaveBeenCalled();
+  });
+
+  it('reopens a FAILED period so dunning retries can charge again', async () => {
+    mockLedgerCreate.mockRejectedValue(duplicateKey());
+
+    await expect(processDueSubscriptions({ now: NOW })).resolves.toEqual({
+      processed: 1,
+      failed: 0,
+    });
+
+    expect(mockLedgerUpdateMany).toHaveBeenCalledWith({
+      where: { subscriptionId: 'sub_01', periodStart: DUE, status: 'FAILED' },
+      data: { status: 'PENDING', attempts: { increment: 1 } },
+    });
+    expect(mockCharge).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks the period FAILED when the charge throws', async () => {
+    mockCharge.mockRejectedValue(new Error('rpc down'));
+
+    await processDueSubscriptions({ now: NOW });
+
+    expect(mockLedgerUpdateMany).toHaveBeenCalledWith({
+      where: { subscriptionId: 'sub_01', periodStart: DUE, status: 'PENDING' },
+      data: { status: 'FAILED' },
+    });
+  });
+
+  it('never charges when the ledger write fails for a non-duplicate reason', async () => {
+    mockLedgerCreate.mockRejectedValue(new Error('db down'));
+
+    await expect(processDueSubscriptions({ now: NOW })).resolves.toEqual({
+      processed: 0,
+      failed: 1,
+    });
+    expect(mockCharge).not.toHaveBeenCalled();
   });
 });

@@ -67,7 +67,51 @@ await myQueue.add(
 );
 ```
 
+### Start-time jitter and schedule reference
+
+Cron ticks that all land on `:00` spike DB and RPC load, so `scheduleRepeatable()` delays every
+tick by a per-job offset (BullMQ `repeat.offset`). The offset is resolved in this order:
+
+1. `offsetMs` passed to `scheduleRepeatable()`;
+2. `JOB_SCHEDULE_OFFSETS_SECONDS`, a JSON map such as `{"subscription-charge:charge": 30}`
+   keyed `<queue>:<job>`;
+3. a stable hash of `<queue>:<job>` in `[0, JOB_SCHEDULE_JITTER_SECONDS)` (default 60s, `0` disables).
+
+The same job always gets the same offset, and the offset is part of the repeat job id, so changing it
+replaces the old registration on the next boot. Keep every offset below the job's cron interval.
+Set `JOB_SCHEDULE_JITTER_SECONDS` higher (up to 3600) to spread hourly jobs across the hour.
+
+| Queue / job | Cron (default) | Env var |
+| --- | --- | --- |
+| `subscription-charge:charge` | `0 * * * *` | `SUBSCRIPTION_CHARGE_CRON` |
+| `credit-recompute` | `0 */6 * * *` | `CREDIT_RECOMPUTE_CRON` |
+| `analytics-daily` (daily / tipper rollup) | `5 0 * * *` / `*/10 * * * *` | `ANALYTICS_DAILY_CRON` / `ANALYTICS_TIPPER_ROLLUP_CRON` |
+| `leaderboard-snapshot` | `15 0 * * *` | `LEADERBOARD_SNAPSHOT_CRON` |
+| `x-metrics-refresh` | `30 0 * * *` | `X_METRICS_REFRESH_CRON` |
+| `discovery` | `*/15 * * * *` | `DISCOVERY_SCHEDULE_CRON` |
+| `platform-stats` | `*/10 * * * *` | `PLATFORM_STATS_SCHEDULE_CRON` |
+| `payout` | `*/30 * * * *` | `PAYOUT_SCHEDULE_CRON` |
+| `retention` | `0 3 * * *` | `RETENTION_PRUNE_CRON` |
+| `auth-challenge-cleanup` | `*/5 * * * *` | `AUTH_CHALLENGE_CLEANUP_CRON` |
+| `financial-reconciliation:daily` | `30 1 * * *` | (fixed) |
+| `treasury-monitor:reconcile` | config `treasury.monitorCron` | (see config) |
+| notification digest | `0 9 * * 1` (UTC) | `WEEKLY_DIGEST_CRON` |
+
+The notification digest registers its own repeat job outside `scheduleRepeatable()`, so it is not jittered.
+
 ## Subscription charge dunning
+
+### Idempotency per billing period
+
+Before submitting, the worker reserves a `SubscriptionCharge` ledger row keyed by
+the unique pair `(subscriptionId, periodStart)` (`periodStart` is the due
+`nextChargeAt`). A retried job (after a crash, an expired claim, or a BullMQ
+retry) therefore cannot charge the same period twice:
+
+- `SUCCEEDED` row: the period is skipped.
+- `PENDING` row: a previous attempt has an unknown outcome, so it is skipped
+  rather than risking a double charge. Reconcile stuck rows manually.
+- `FAILED` row: reopened atomically so dunning retries can charge again.
 
 The subscription sweep submits the real on-chain
 `execute_due_subscription(subscriber, creator)` operation. It never creates a

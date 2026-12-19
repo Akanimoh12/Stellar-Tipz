@@ -1,6 +1,10 @@
 ﻿# Image delivery
 
-IPFS gateways return original bytes. Creator avatars use the existing
+IPFS gateways return original bytes. Avatar uploads (`POST /api/v1/ipfs/upload`)
+are validated by magic bytes (JPEG, PNG, GIF, WebP only), re-encoded with
+metadata such as EXIF and GPS stripped, and downscaled to fit within
+1024×1024 px while preserving aspect ratio. Smaller images are not enlarged.
+Creator avatars use the existing
 `images.weserv.nl` resizing proxy at their rendered width and 2x width. A
 `picture` WebP source sits above a responsive JPEG fallback. If the proxy
 fails, the image retries the original gateway URL once; if that also fails,
