@@ -15,8 +15,20 @@ import type { IpfsUploadResponse } from "./ipfs.types.js";
 /** Default max file size limit for image uploads (5 MB) */
 export const MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024;
 
-/** Maximum allowed pixel width/height for an uploaded image (issue #1232) */
-export const MAX_IMAGE_DIMENSION_PX = 4096;
+/**
+ * Maximum width/height of the sanitized output image (issue #1935).
+ * Larger images are downscaled to fit within this box, preserving aspect
+ * ratio; smaller images are never enlarged.
+ */
+export const MAX_IMAGE_DIMENSION_PX = 1024;
+
+/**
+ * Hard limits on the input image before it is decoded. They reject
+ * decompression-bomb style inputs that could exhaust worker memory, while
+ * still accepting normal camera/avatar images that need downscaling.
+ */
+export const MAX_IMAGE_INPUT_DIMENSION_PX = 16384;
+export const MAX_IMAGE_INPUT_PIXELS = 50 * 1024 * 1024;
 
 /**
  * Raster formats accepted for uploads, matched against the format sharp
@@ -38,49 +50,80 @@ const FORMAT_TO_MIME_TYPE: Record<AllowedImageFormat, string> = {
 /** Legacy export kept for callers that need a human-readable allowlist. */
 export const ALLOWED_IMAGE_MIME_TYPES = Object.values(FORMAT_TO_MIME_TYPE);
 
+/**
+ * Normalizes a declared MIME type and checks it against the allowlist.
+ * The declared type is not trusted to identify the format — magic bytes are
+ * — but a non-image claim is rejected outright.
+ */
+function assertAllowedDeclaredMimeType(mimetype?: string): void {
+  if (mimetype === undefined) {
+    return;
+  }
+
+  const normalized = mimetype.split(";")[0]?.trim().toLowerCase() ?? "";
+  const canonical = normalized === "image/jpg" ? "image/jpeg" : normalized;
+  if (!(ALLOWED_IMAGE_MIME_TYPES as readonly string[]).includes(canonical)) {
+    throw new BadRequestError(
+      `Unsupported image MIME type '${mimetype}'. Allowed types: ${ALLOWED_IMAGE_MIME_TYPES.join(", ")}`
+    );
+  }
+}
+
 export interface SanitizedImage {
   /** Re-encoded image bytes with all metadata (EXIF/GPS) stripped. */
   buffer: Buffer;
   mimeType: string;
   format: AllowedImageFormat;
+  /** Width of the sanitized output after downscaling, if needed. */
   width: number;
+  /** Height of the sanitized output after downscaling, if needed. */
   height: number;
 }
 
 /**
  * Verifies an uploaded image by its actual decoded content and returns a
- * sanitized, re-encoded copy safe to pin (issue #1232).
+ * sanitized, re-encoded copy safe to pin (issues #1232, #1935).
  *
  * - File type is verified by magic bytes (via sharp/libvips format
  *   detection), never by the client-supplied MIME type or file extension.
+ *   A declared non-image MIME type is also rejected.
  * - Only a fixed allowlist of raster formats is accepted; SVG is rejected
  *   outright since it cannot be decoded into pixels the same way.
- * - Dimensions are bounded to guard against decompression-bomb style images.
+ * - Images larger than MAX_IMAGE_DIMENSION_PX in either dimension are
+ *   downscaled to fit that box, preserving aspect ratio. Smaller images are
+ *   left at their original dimensions.
+ * - Absurd input dimensions/pixel counts are rejected before decoding to
+ *   guard against decompression-bomb style images.
  * - The output is a fresh re-encode of the decoded pixels, which drops all
  *   EXIF/IPTC/XMP metadata (including GPS) and any bytes that do not belong
  *   to the actual image data — the standard defense against polyglot files
  *   that smuggle a payload past a format's end-of-data marker.
  *
  * @throws BadRequestError if the file is missing, unreadable, not an
- *   allowed format, or exceeds the size/dimension limits.
+ *   allowed format, or exceeds the size/input limits.
  */
 export async function verifyAndSanitizeImage(file?: {
   size: number;
   buffer: Buffer;
+  mimetype?: string;
 }): Promise<SanitizedImage> {
   if (!file || !file.buffer || file.buffer.length === 0) {
     throw new BadRequestError("No image file provided");
   }
 
-  if (file.size > MAX_IMAGE_SIZE_BYTES) {
+  if (file.size > MAX_IMAGE_SIZE_BYTES || file.buffer.length > MAX_IMAGE_SIZE_BYTES) {
     throw new BadRequestError(
       `File size exceeds maximum limit of ${MAX_IMAGE_SIZE_BYTES / (1024 * 1024)}MB`
     );
   }
 
+  assertAllowedDeclaredMimeType(file.mimetype);
+
   let metadata: sharp.Metadata;
   try {
-    metadata = await sharp(file.buffer).metadata();
+    metadata = await sharp(file.buffer, {
+      limitInputPixels: MAX_IMAGE_INPUT_PIXELS,
+    }).metadata();
   } catch {
     throw new BadRequestError(
       "File content could not be verified as a valid image. It may be corrupt, an unsupported format, or not an image at all."
@@ -95,27 +138,52 @@ export async function verifyAndSanitizeImage(file?: {
   }
   const verifiedFormat = format as AllowedImageFormat;
 
-  if (!metadata.width || !metadata.height) {
+  const frameWidth = metadata.width;
+  const frameHeight = metadata.pageHeight ?? metadata.height;
+  if (!frameWidth || !frameHeight) {
     throw new BadRequestError("Unable to determine image dimensions");
   }
-  if (metadata.width > MAX_IMAGE_DIMENSION_PX || metadata.height > MAX_IMAGE_DIMENSION_PX) {
+
+  const pageCount = metadata.pages ?? 1;
+  if (
+    frameWidth > MAX_IMAGE_INPUT_DIMENSION_PX ||
+    frameHeight > MAX_IMAGE_INPUT_DIMENSION_PX
+  ) {
     throw new BadRequestError(
-      `Image dimensions (${metadata.width}x${metadata.height}) exceed the maximum of ${MAX_IMAGE_DIMENSION_PX}x${MAX_IMAGE_DIMENSION_PX}px`
+      `Image dimensions (${frameWidth}x${frameHeight}) exceed the maximum input of ${MAX_IMAGE_INPUT_DIMENSION_PX}px per side`
+    );
+  }
+
+  const totalPixels = frameWidth * frameHeight * pageCount;
+  if (totalPixels > MAX_IMAGE_INPUT_PIXELS) {
+    throw new BadRequestError(
+      `Image pixel count (${totalPixels}) exceeds the maximum input of ${MAX_IMAGE_INPUT_PIXELS} pixels`
     );
   }
 
   try {
-    const sanitizedBuffer = await sharp(file.buffer, { animated: verifiedFormat === "gif" })
+    const { data: sanitizedBuffer, info } = await sharp(file.buffer, {
+      animated: verifiedFormat === "gif",
+      limitInputPixels: MAX_IMAGE_INPUT_PIXELS,
+    })
       .rotate() // bake in EXIF orientation before metadata is dropped
+      .resize({
+        width: MAX_IMAGE_DIMENSION_PX,
+        height: MAX_IMAGE_DIMENSION_PX,
+        fit: "inside",
+        withoutEnlargement: true,
+      })
       .toFormat(verifiedFormat)
-      .toBuffer();
+      .toBuffer({ resolveWithObject: true });
 
     return {
       buffer: sanitizedBuffer,
       mimeType: FORMAT_TO_MIME_TYPE[verifiedFormat],
       format: verifiedFormat,
-      width: metadata.width,
-      height: metadata.height,
+      width: info.width,
+      // For animated images sharp reports the stacked height, not the
+      // per-frame height; info.pageHeight is the visible frame height.
+      height: info.pageHeight ?? info.height,
     };
   } catch {
     throw new BadRequestError("Failed to process image file");
@@ -159,8 +227,9 @@ export async function pinImageToIpfs(
   opts: { signal?: AbortSignal } = {},
 ): Promise<IpfsUploadResponse> {
   // 1. Verify the file is actually an allowed image type (by magic bytes, not
-  //    the client-supplied MIME type) and get back a re-encoded, metadata-stripped
-  //    copy of it — this is what gets pinned, never the original upload (issue #1232).
+  //    the client-supplied MIME type) and get back a re-encoded, metadata-stripped,
+  //    1024px-capped copy of it — this is what gets pinned, never the original
+  //    upload (issues #1232, #1935).
   const sanitized = await verifyAndSanitizeImage(file);
 
   const ipfsApiUrl = config.ipfs.apiUrl;
