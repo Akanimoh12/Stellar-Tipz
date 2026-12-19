@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { prisma } from '../../db/prisma.js';
 import { redis } from '../../db/redis.js';
 import { config } from '../../config/index.js';
@@ -13,12 +12,25 @@ export interface OgImageResult {
 
 const DEFAULT_CACHE_KEY = 'og:default';
 
-function signatureFor(data: OgData): string {
-  return createHash('sha1').update(JSON.stringify(data)).digest('hex').slice(0, 16);
+/** Creator images embed the tip total, which does not bump the profile version, so bound its staleness. */
+const CREATOR_CACHE_MAX_TTL_SECONDS = 3600;
+
+interface CreatorProfile {
+  displayName: string | null;
+  username: string | null;
+  imageUrl: string | null;
+  avatarCid: string | null;
+  stellarAddress: string;
+  updatedAt: Date;
 }
 
-async function buildCreatorData(username: string): Promise<OgData | null> {
-  const user = await prisma.user.findUnique({
+/** The profile version is `updatedAt`: any profile edit changes the key and orphans the old PNG. */
+function creatorCacheKey(user: CreatorProfile, username: string): string {
+  return `og:creator:${username.toLowerCase()}:${user.updatedAt.getTime()}`;
+}
+
+function findCreatorProfile(username: string): Promise<CreatorProfile | null> {
+  return prisma.user.findUnique({
     where: { username },
     select: {
       displayName: true,
@@ -26,10 +38,12 @@ async function buildCreatorData(username: string): Promise<OgData | null> {
       imageUrl: true,
       avatarCid: true,
       stellarAddress: true,
+      updatedAt: true,
     },
   });
-  if (!user) return null;
+}
 
+async function buildCreatorData(user: CreatorProfile, username: string): Promise<OgData> {
   const [credit, tipAgg] = await Promise.all([
     getCreditScoreByUsername(username).catch(() => null),
     prisma.tip.aggregate({
@@ -50,16 +64,16 @@ async function buildCreatorData(username: string): Promise<OgData | null> {
 }
 
 /**
- * Returns a PNG OG image for a creator. Results are cached and keyed by a
- * content signature, so the image is only regenerated when the underlying data
- * (name, avatar, tier, total tips) actually changes. Returns null when the
- * creator does not exist so the caller can serve the default image.
+ * Returns a PNG OG image for a creator. The rendered PNG is cached in Redis
+ * keyed by profile version, and the cache is checked before the credit/tip
+ * queries run, so repeat requests cost a single profile lookup. Returns null
+ * when the creator does not exist so the caller can serve the default image.
  */
 export async function getCreatorOgImage(username: string): Promise<OgImageResult | null> {
-  const data = await buildCreatorData(username);
-  if (!data) return null;
+  const user = await findCreatorProfile(username);
+  if (!user) return null;
 
-  const key = `og:creator:${username.toLowerCase()}:${signatureFor(data)}`;
+  const key = creatorCacheKey(user, username);
   try {
     const cached = await redis.get(key);
     if (cached) return { buffer: Buffer.from(cached, 'base64'), contentType: 'image/png' };
@@ -68,9 +82,15 @@ export async function getCreatorOgImage(username: string): Promise<OgImageResult
   }
 
   try {
+    const data = await buildCreatorData(user, username);
     const buffer = await renderOgPng(data, config.og.timeoutMs);
     try {
-      await redis.set(key, buffer.toString('base64'), 'EX', config.og.cacheTtlSeconds);
+      await redis.set(
+        key,
+        buffer.toString('base64'),
+        'EX',
+        Math.min(config.og.cacheTtlSeconds, CREATOR_CACHE_MAX_TTL_SECONDS),
+      );
     } catch (err) {
       logger.warn({ err, username }, 'OG cache write failed');
     }

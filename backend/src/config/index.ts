@@ -89,6 +89,18 @@ export const config = {
     metricsRefreshCron: env.X_METRICS_REFRESH_CRON,
   },
 
+  jobs: {
+    scheduleJitterMs: env.JOB_SCHEDULE_JITTER_SECONDS * 1000,
+    scheduleOffsetsMs: Object.fromEntries(
+      Object.entries(env.JOB_SCHEDULE_OFFSETS_SECONDS).map(([key, seconds]) => [key, seconds * 1000]),
+    ) as Record<string, number>,
+  },
+
+  og: {
+    cacheTtlSeconds: env.OG_CACHE_TTL_SECONDS,
+    timeoutMs: env.OG_RENDER_TIMEOUT_MS,
+  },
+
   ipfs: {
     apiUrl: env.IPFS_API_URL,
     gatewayUrl: env.IPFS_GATEWAY_URL,

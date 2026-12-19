@@ -73,6 +73,7 @@ describe('getCreatorOgImage', () => {
       imageUrl: null,
       avatarCid: null,
       stellarAddress: 'GA1',
+      updatedAt: new Date('2026-12-01T00:00:00.000Z'),
     });
     const buf = Buffer.from('PNGDATA');
     mockRenderOgPng.mockResolvedValue(buf);
@@ -93,11 +94,41 @@ describe('getCreatorOgImage', () => {
       imageUrl: null,
       avatarCid: null,
       stellarAddress: 'GA1',
+      updatedAt: new Date('2026-12-01T00:00:00.000Z'),
     });
 
     const res = await getCreatorOgImage('alice');
     expect(res!.buffer.equals(Buffer.from('CACHED'))).toBe(true);
     expect(mockRenderOgPng).not.toHaveBeenCalled();
+  });
+
+  it('keys the cached PNG by profile version and skips credit/tip queries on a hit', async () => {
+    mockRedisGet.mockResolvedValueOnce(Buffer.from('CACHED').toString('base64'));
+    mockUserFindUnique.mockResolvedValue({
+      displayName: 'Alice',
+      username: 'alice',
+      imageUrl: null,
+      avatarCid: null,
+      stellarAddress: 'GA1',
+      updatedAt: new Date('2026-12-01T00:00:00.000Z'),
+    });
+
+    await getCreatorOgImage('Alice');
+
+    expect(mockRedisGet).toHaveBeenCalledWith(`og:creator:alice:${Date.parse('2026-12-01T00:00:00.000Z')}`);
+    expect(mockGetCredit).not.toHaveBeenCalled();
+    expect(mockTipAggregate).not.toHaveBeenCalled();
+  });
+
+  it('uses a new cache key after the profile is updated', async () => {
+    const base = { displayName: 'Alice', username: 'alice', imageUrl: null, avatarCid: null, stellarAddress: 'GA1' };
+    mockRenderOgPng.mockResolvedValue(Buffer.from('PNG'));
+    mockUserFindUnique.mockResolvedValueOnce({ ...base, updatedAt: new Date(1000) });
+    await getCreatorOgImage('alice');
+    mockUserFindUnique.mockResolvedValueOnce({ ...base, updatedAt: new Date(2000) });
+    await getCreatorOgImage('alice');
+
+    expect(mockRedisGet.mock.calls.map((c) => c[0])).toEqual(['og:creator:alice:1000', 'og:creator:alice:2000']);
   });
 
   it('returns null for an unknown creator', async () => {
@@ -113,6 +144,7 @@ describe('getCreatorOgImage', () => {
       imageUrl: null,
       avatarCid: null,
       stellarAddress: 'GA1',
+      updatedAt: new Date('2026-12-01T00:00:00.000Z'),
     });
     mockRenderOgPng.mockRejectedValue(new Error('timeout'));
     const res = await getCreatorOgImage('alice');

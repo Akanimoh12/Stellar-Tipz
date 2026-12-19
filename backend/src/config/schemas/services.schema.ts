@@ -108,6 +108,29 @@ export const servicesEnvSchema = z.object({
   PLATFORM_STATS_SCHEDULE_CRON: z.string().default('*/10 * * * *'),
 
   /**
+   * Upper bound (seconds) of the deterministic per-job start offset that spreads repeatable
+   * jobs away from the top of the minute/hour (issue #1931). 0 disables jitter. Keep it below
+   * the shortest cron interval.
+   */
+  JOB_SCHEDULE_JITTER_SECONDS: z.coerce.number().int().min(0).max(3600).default(60),
+  /** JSON map of "<queue>:<job>" -> fixed start offset in seconds, overriding the hashed jitter. */
+  JOB_SCHEDULE_OFFSETS_SECONDS: z
+    .string()
+    .default('{}')
+    .transform((raw, ctx) => {
+      try {
+        return z.record(z.string(), z.number().int().min(0).max(3600)).parse(JSON.parse(raw));
+      } catch {
+        ctx.addIssue({ code: 'custom', message: 'must be a JSON object of "<queue>:<job>": seconds' });
+        return z.NEVER;
+      }
+    }),
+
+  /** Open Graph image rendering (see `.env.example`). */
+  OG_CACHE_TTL_SECONDS: z.coerce.number().int().positive().default(86_400),
+  OG_RENDER_TIMEOUT_MS: z.coerce.number().int().positive().default(5_000),
+
+  /**
    * Secret key for the platform's payout keeper account.
    */
   PAYOUT_KEEPER_SECRET_KEY: z.string().optional(),

@@ -320,6 +320,28 @@ model Subscription {
   @@index([nextChargeAt])
   @@index([status, nextChargeAt])
   @@index([status, nextChargeRetryAt])
+  charges       SubscriptionCharge[]
+}
+
+enum SubscriptionChargeStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+/// Idempotency ledger for the subscription charge worker: at most one row per
+/// (subscriptionId, periodStart), so a retried job cannot charge a period twice.
+model SubscriptionCharge {
+  id             String                   @id @default(cuid())
+  subscriptionId String
+  subscription   Subscription             @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  periodStart    DateTime
+  status         SubscriptionChargeStatus @default(PENDING)
+  attempts       Int                      @default(1)
+  createdAt      DateTime                 @default(now())
+  updatedAt      DateTime                 @updatedAt
+
+  @@unique([subscriptionId, periodStart])
 }
 
 enum WebhookSubscriptionStatus {
@@ -635,4 +657,15 @@ model WithdrawalStatusEvent {
   createdAt    DateTime       @default(now())
 
   @@index([withdrawalId, createdAt])
+}
+
+/// Server-driven feature flag (issue #1927). A user is in the rollout when
+/// `enabled` and hash(key:userId) % 100 < rolloutPercentage.
+model FeatureFlag {
+  key               String   @id
+  description       String?
+  enabled           Boolean  @default(false)
+  rolloutPercentage Int      @default(100)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 }
