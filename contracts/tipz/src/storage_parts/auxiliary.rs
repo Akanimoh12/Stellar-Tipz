@@ -156,6 +156,37 @@ pub fn set_archived_goals(
     extend_persistent_ttl(env, &key, PersistentTier::Standard);
 }
 
+/// Return the number of currently active goals for `creator`.
+pub fn get_active_goal_count(env: &Env, creator: &Address) -> u32 {
+    env.storage()
+        .persistent()
+        .get(&ExtendedDataKey::ActiveGoalCount(creator.clone()))
+        .unwrap_or(0)
+}
+
+/// Overwrite the active-goal counter for `creator`.
+pub fn set_active_goal_count(env: &Env, creator: &Address, count: u32) {
+    let key = ExtendedDataKey::ActiveGoalCount(creator.clone());
+    env.storage().persistent().set(&key, &count);
+    extend_persistent_ttl(env, &key, PersistentTier::Standard);
+}
+
+/// Return the contract-wide maximum active goals per creator.
+/// Falls back to `MAX_ACTIVE_GOALS_DEFAULT` (5) when never explicitly configured.
+pub fn get_max_active_goals(env: &Env) -> u32 {
+    env.storage()
+        .instance()
+        .get(&ExtendedDataKey::MaxActiveGoals)
+        .unwrap_or(crate::types::MAX_ACTIVE_GOALS_DEFAULT)
+}
+
+/// Set the contract-wide maximum active goals per creator (admin operation).
+pub fn set_max_active_goals(env: &Env, max: u32) {
+    env.storage()
+        .instance()
+        .set(&ExtendedDataKey::MaxActiveGoals, &max);
+}
+
 // ──────────────────────────────────────────────────────────────────────────────
 // Multi-token storage functions
 // ──────────────────────────────────────────────────────────────────────────────

@@ -97,6 +97,8 @@ pub enum ContractError {
     NonStandardToken = 60,
     /// Oracle price is older than the configured maximum age.
     StalePrice = 62,
+    /// Creator has reached the maximum number of active goals allowed.
+    GoalLimitReached = 63,
 }
 
 impl ContractError {
