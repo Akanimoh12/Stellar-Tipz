@@ -13,7 +13,12 @@ use crate::types::Goal;
 /// Maximum number of archived goals to keep per creator
 const MAX_ARCHIVED_GOALS: u32 = 10;
 
-/// Set a new goal for a creator
+/// Set a new goal for a creator.
+///
+/// Rejects creation when the creator already has an active goal and that
+/// count is at or above the contract-wide `max_active_goals` limit
+/// (default [`crate::types::MAX_ACTIVE_GOALS_DEFAULT`] = 5).
+/// Cancelling or completing a goal frees a slot.
 pub fn set_goal(
     env: &Env,
     creator: &Address,
@@ -41,9 +46,23 @@ pub fn set_goal(
         return Err(ContractError::InvalidInput);
     }
 
-    // Archive current active goal if exists
+    // Enforce the per-creator active-goal cap before creating a new slot.
+    let max = storage::get_max_active_goals(env);
+    let current_count = storage::get_active_goal_count(env, creator);
+    if current_count >= max {
+        return Err(ContractError::GoalLimitReached);
+    }
+
+    // Archive the current active goal if one exists (replacing it does not
+    // consume an extra slot — the old slot is reclaimed before the new one
+    // is allocated).
     if let Some(current_goal) = storage::get_active_goal(env, creator) {
         archive_goal(env, creator, &current_goal)?;
+        // Slot reclaimed; counter stays at current_count — the new goal will
+        // occupy the same slot, so no net change is needed.
+    } else {
+        // No existing goal: consuming one new slot.
+        storage::set_active_goal_count(env, creator, current_count + 1);
     }
 
     let goal = Goal {
@@ -71,7 +90,8 @@ pub fn get_goal(env: &Env, creator: &Address) -> Result<Goal, ContractError> {
     storage::get_active_goal(env, creator).ok_or(ContractError::NotFound)
 }
 
-/// Cancel the active goal for a creator
+/// Cancel the active goal for a creator.
+/// Cancelling frees the creator's active-goal slot so a new goal may be created.
 pub fn cancel_goal(env: &Env, creator: &Address) -> Result<(), ContractError> {
     storage::extend_instance_ttl(env);
     creator.require_auth();
@@ -84,6 +104,11 @@ pub fn cancel_goal(env: &Env, creator: &Address) -> Result<(), ContractError> {
 
     goal.active = false;
     storage::set_active_goal(env, creator, &goal);
+
+    // Free the slot so a new goal may be created.
+    let count = storage::get_active_goal_count(env, creator);
+    storage::set_active_goal_count(env, creator, count.saturating_sub(1));
+
     storage::bump_profile_ttl(env, creator);
 
     events::emit_goal_cancelled(env, creator);

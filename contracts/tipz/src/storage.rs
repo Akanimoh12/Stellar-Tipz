@@ -163,6 +163,10 @@ pub enum ExtendedDataKey {
     ActiveGoal(Address),
     /// Archived goals for a creator
     ArchivedGoals(Address),
+    /// Count of currently active (non-cancelled, non-replaced) goals for a creator.
+    ActiveGoalCount(Address),
+    /// Contract-wide maximum number of active goals per creator.
+    MaxActiveGoals,
     /// Accepted token configuration by token address
     AcceptedToken(Address),
     /// List of all accepted token addresses
