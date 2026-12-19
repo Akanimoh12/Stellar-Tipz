@@ -1,7 +1,15 @@
 import { z } from "zod";
 
+/**
+ * Scopes that can be granted when an API key is created. Any other value is rejected,
+ * so a key can only carry scopes that are defined here (default deny).
+ */
+export const API_KEY_SCOPES = ["tips:read", "webhooks:manage", "analytics:read"] as const;
+
+export type ApiKeyScope = (typeof API_KEY_SCOPES)[number];
+
 export const createApiKeySchema = z.object({
-  scopes: z.array(z.string().min(1)).min(1, "At least one scope is required"),
+  scopes: z.array(z.enum(API_KEY_SCOPES)).min(1, "At least one scope is required"),
   expiresAt: z.string().datetime().optional(),
 }).strict();
 
