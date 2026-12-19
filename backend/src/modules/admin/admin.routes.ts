@@ -5,6 +5,7 @@ import { mergeOpenApiPaths } from '../../docs/openapi.js'
 import { ADMIN_ROLE, auditAdminAction } from './admin.middleware.js'
 import { adminFlagsRouter } from '../flags/flags.routes.js'
 import * as adminController from './admin.controller.js'
+import { adminConfigRouter } from './config.routes.js'
 
 export const adminRouter = Router()
 
@@ -36,6 +37,8 @@ adminRouter.post('/audit-log', ...adminGuard, adminController.createAuditLogCont
 // the operator, parameters, outcome and job id, so do not double-log here.
 adminRouter.post('/jobs/:name/trigger', ...adminGuard, adminController.triggerManualJobController)
 
+// Contract config, maintenance mode and the config audit log (issues #1922, #1923).
+adminRouter.use('/config', adminConfigRouter)
 adminRouter.use('/flags', adminFlagsRouter)
 
 const base = `${env.API_BASE_PATH}/admin`

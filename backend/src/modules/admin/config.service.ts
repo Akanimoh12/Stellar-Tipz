@@ -11,8 +11,8 @@
  *   min_withdrawal     → set_min_withdrawal_amount(caller, amount)
  *   pause / unpause    → pause_contract(caller) / unpause_contract(caller)
  *
- * Every submission writes an audit log row with before/after values regardless
- * of network outcome (success or failure both get logged).
+ * Every submission writes a ConfigAuditLog row (actor, before, after, IP, reason)
+ * regardless of network outcome (success or failure both get logged).
  *
  * Timelock coordination (#016):
  *   Fee increases are timelocked on-chain. After broadcasting a propose_fee_change
@@ -31,11 +31,13 @@ import {
 import { config } from '../../config/index.js';
 import { logger } from '../../common/utils/logger.js';
 import { BadRequestError } from '../../common/errors/AppError.js';
-import { logAuditAction } from './admin.service.js';
+import { rpcCall } from '../../common/stellar/rpcClient.js';
+import { recordConfigChange } from './configAudit.service.js';
 import type {
   PreparedConfigTx,
   SubmittedConfigTx,
   PendingFeeChange,
+  ConfigChangeContext,
 } from './config.types.js';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -111,9 +113,14 @@ async function broadcastSignedTx(
   action: string,
   target: string,
   signedTxXdr: string,
-  before: Record<string, unknown>,
   after: Record<string, unknown>,
+  context: ConfigChangeContext,
 ): Promise<SubmittedConfigTx> {
+  const audit = (result: string, txHash?: string): Promise<unknown> =>
+    recordConfigChange({ actorId, action, target, after, context, result, txHash }).catch(
+      (auditErr: unknown) => logger.error({ auditErr }, 'Audit log write failed'),
+    );
+
   const networkPassphrase = getNetworkPassphrase();
 
   // Parse the XDR first so we get a clear error before hitting the network.
@@ -122,11 +129,7 @@ async function broadcastSignedTx(
     tx = TB.fromXDR(signedTxXdr, networkPassphrase);
   } catch {
     // Audit before throwing so every attempt is recorded.
-    await logAuditAction(actorId, action, target, {
-      ...before,
-      ...after,
-      result: 'invalid_xdr',
-    }).catch((auditErr: unknown) => logger.error({ auditErr }, 'Audit log write failed'));
+    await audit('invalid_xdr');
     throw new BadRequestError('Invalid signed transaction XDR');
   }
 
@@ -144,21 +147,12 @@ async function broadcastSignedTx(
     }
   } catch (err) {
     logger.error({ err, action }, 'Config tx submission failed');
-    await logAuditAction(actorId, action, target, {
-      ...before,
-      ...after,
-      result: 'submission_error',
-    }).catch((auditErr: unknown) => logger.error({ auditErr }, 'Audit log write failed'));
+    await audit('submission_error');
     throw new BadRequestError('Failed to submit config transaction to the network');
   }
 
   // Audit always written — success or network rejection.
-  await logAuditAction(actorId, action, target, {
-    ...before,
-    ...after,
-    txHash,
-    result: status === 'ERROR' ? 'network_rejected' : 'submitted',
-  }).catch((auditErr: unknown) => logger.error({ auditErr }, 'Audit log write failed'));
+  await audit(status === 'ERROR' ? 'network_rejected' : 'submitted', txHash);
 
   if (status === 'ERROR') {
     throw new BadRequestError('Config transaction was rejected by the network');
@@ -203,15 +197,9 @@ export async function submitSetFee(
   _adminAddress: string,
   feeBps: number,
   signedTxXdr: string,
+  context: ConfigChangeContext,
 ): Promise<SubmittedConfigTx> {
-  return broadcastSignedTx(
-    actorId,
-    'admin.config.set_fee',
-    `fee_bps`,
-    signedTxXdr,
-    { field: 'fee_bps' },
-    { newFeeBps: feeBps },
-  );
+  return broadcastSignedTx(actorId, 'admin.config.set_fee', 'fee_bps', signedTxXdr, { feeBps }, context);
 }
 
 // ── Pending fee change (timelock surface — #016) ───────────────────────────────
@@ -231,7 +219,7 @@ export async function getPendingFeeChange(opts: { signal?: AbortSignal } = {}): 
     const contract = new Contract(contractId);
     const tx = new TransactionBuilder(
       // Use a placeholder account; we only need to simulate.
-      await server.getAccount(contract.address().toString()).catch(async () => {
+      await rpcCall((server) => server.getAccount(contract.address().toString())).catch(async () => {
         // If contract address isn't a valid Stellar account, simulate with a different source.
         throw new BadRequestError('Cannot query pending fee change: RPC unavailable');
       }),
@@ -310,14 +298,15 @@ export async function submitSetMinTipAmount(
   actorId: string,
   amount: string,
   signedTxXdr: string,
+  context: ConfigChangeContext,
 ): Promise<SubmittedConfigTx> {
   return broadcastSignedTx(
     actorId,
     'admin.config.set_min_tip_amount',
     'min_tip_amount',
     signedTxXdr,
-    { field: 'min_tip_amount' },
-    { newAmount: amount },
+    { amount },
+    context,
   );
 }
 
@@ -348,14 +337,15 @@ export async function submitSetMinWithdrawalAmount(
   actorId: string,
   amount: string,
   signedTxXdr: string,
+  context: ConfigChangeContext,
 ): Promise<SubmittedConfigTx> {
   return broadcastSignedTx(
     actorId,
     'admin.config.set_min_withdrawal_amount',
     'min_withdrawal_amount',
     signedTxXdr,
-    { field: 'min_withdrawal_amount' },
-    { newAmount: amount },
+    { amount },
+    context,
   );
 }
 
@@ -390,9 +380,8 @@ export async function submitSetPaused(
   actorId: string,
   paused: boolean,
   signedTxXdr: string,
+  context: ConfigChangeContext,
 ): Promise<SubmittedConfigTx> {
   const action = paused ? 'admin.config.pause' : 'admin.config.unpause';
-  return broadcastSignedTx(actorId, action, 'paused', signedTxXdr, { field: 'paused' }, {
-    newValue: paused,
-  });
+  return broadcastSignedTx(actorId, action, 'paused', signedTxXdr, { paused }, context);
 }

@@ -51,6 +51,11 @@ npm run test:coverage  # Generate coverage report
 
 **When to use:** TDD, refactoring, quick validation of business logic changes.
 
+**Query budgets:** `tests/queryBudget.test.ts` fails when the tips list, profile,
+leaderboard or dashboard endpoint runs more Prisma queries than its budget
+(`assertMaxQueryCount` in `src/common/testing/queryCounter.ts`). Raise a budget
+only deliberately, in that file.
+
 ### Integration Tests (Real Database)
 
 Integration tests run against a **real Postgres instance** to catch issues that mocks cannot detect:
@@ -364,6 +369,16 @@ HTTP route, and business outcomes (tips, volume, withdrawals, registrations,
 subscription charges) split into user-caused and system-caused failures. The
 Grafana dashboard and alert rules are in `observability/`. See
 [`docs/METRICS.md`](./docs/METRICS.md).
+
+BullMQ queues export `tipz_queue_waiting_jobs` and
+`tipz_queue_oldest_waiting_job_age_seconds`; a critical queue whose oldest
+waiting job is older than 10 minutes fires `CriticalQueueOldestJobTooOld`
+(see [`docs/runbooks/queue-backlog.md`](../docs/runbooks/queue-backlog.md)).
+
+## Maintenance mode and config audit log
+
+Admin-only endpoints under `/api/v1/admin/config`; see
+[`docs/MAINTENANCE_AND_CONFIG_AUDIT.md`](./docs/MAINTENANCE_AND_CONFIG_AUDIT.md).
 
 ## Contributing
 

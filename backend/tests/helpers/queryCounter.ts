@@ -19,5 +19,6 @@ export {
   queryCounterMiddleware,
   countQueries,
   assertConstantQueryCount,
+  assertMaxQueryCount,
 } from '../../src/common/testing/queryCounter.js';
 export type { CapturedQuery, QueryCountResult } from '../../src/common/testing/queryCounter.js';

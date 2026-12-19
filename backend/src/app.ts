@@ -18,6 +18,7 @@ import { truncateStellarAddress, truncateEmail, truncateMessage } from './common
 import { openApiDocument } from '../docs/openapi.js';
 import { requestId } from './common/middleware/requestId.js';
 import { requestTimeoutAndSignal } from './common/middleware/requestTimeout.js';
+import { maintenanceMode } from './common/middleware/maintenanceMode.js';
 import { healthRouter } from './modules/health/health.routes.js';
 import { optionalAuth } from './modules/auth/auth.middleware.js';
 import { registerGoalsDocs } from './modules/goals/goals.openapi.js';
@@ -138,6 +139,8 @@ export function createApp(): Express {
   app.use(globalRateLimiter);
   app.use(mutationRateLimiter);
   app.use(requestId);
+  // Blocks non-GET routes with 503 while the Redis maintenance flag is set (issue #1922).
+  app.use(maintenanceMode);
   app.use(requestTimeoutAndSignal);
 
   // Per-route request body size limits (issues #1637, #1889).

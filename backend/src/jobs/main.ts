@@ -31,6 +31,7 @@ import {
   createFinancialReconciliationWorker,
   scheduleFinancialReconciliation,
 } from './index.js';
+import { startQueueDepthExporter } from './queueFactory.js';
 import { initTracing, shutdownTracing } from '../common/observability/tracing.js';
 
 /**
@@ -45,6 +46,10 @@ export async function bootstrapJobs(): Promise<void> {
     close: shutdownTracing,
   });
   await startProcessMetrics('jobs');
+
+  // Export queue depth and oldest-waiting-job age so a stuck worker alerts (issue #1929).
+  const stopQueueDepthExporter = startQueueDepthExporter();
+  registerClosable({ name: 'QueueDepthExporter', close: async () => stopQueueDepthExporter() });
 
   registerClosable({ name: 'Prisma', close: () => prisma.$disconnect() });
   registerClosable({ name: 'PrismaIncludingDeleted', close: () => prismaIncludingDeleted.$disconnect() });

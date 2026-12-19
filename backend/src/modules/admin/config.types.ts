@@ -31,3 +31,26 @@ export interface PendingFeeChange {
   /** True when this is a fee decrease (no timelock). */
   isDecrease: boolean;
 }
+
+/** Who made a config change, from where, and why (issue #1923). */
+export interface ConfigChangeContext {
+  /** Operator-supplied justification; required on every mutation. */
+  reason: string;
+  /** Client IP of the request. */
+  ipAddress?: string | null;
+}
+
+/** A persisted config audit entry as returned by the query endpoint. */
+export interface ConfigAuditEntry {
+  id: string;
+  actorId: string;
+  action: string;
+  target: string;
+  before: unknown;
+  after: unknown;
+  ipAddress: string | null;
+  reason: string;
+  result: string;
+  txHash: string | null;
+  createdAt: Date;
+}

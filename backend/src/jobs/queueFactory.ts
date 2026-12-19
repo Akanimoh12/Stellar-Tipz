@@ -2,6 +2,7 @@ import { Queue, Worker, Job } from 'bullmq';
 import { bullConnection } from '../db/redis.js';
 import { env } from '../config/env.js';
 import { logger } from '../common/utils/logger.js';
+import { createGauge } from '../common/observability/prometheus.js';
 import {
   injectTraceContextIntoJob,
   createTracedAdd,
@@ -26,7 +27,22 @@ export interface QueueConfig {
   concurrency: number;
   description: string;
   isMoneyMoving?: boolean;
+  /** Critical queues alert when their oldest waiting job passes CRITICAL_QUEUE_MAX_WAIT_SECONDS (issue #1929). */
+  critical?: boolean;
 }
+
+/**
+ * Queues whose backlog is user-visible or money-moving. Matches the
+ * `critical="true"` selector in monitoring/prometheus/rules/queue-alerts.yml.
+ */
+export const CRITICAL_QUEUES: ReadonlySet<string> = new Set([
+  'subscription-charge',
+  'payout',
+  'financial-reconciliation',
+]);
+
+/** A critical queue alerts once its oldest waiting job is older than this (10 minutes). */
+export const CRITICAL_QUEUE_MAX_WAIT_SECONDS = 600;
 
 const DEFAULT_OPTIONS: Required<QueueOptions> = {
   removeOnComplete: { age: 3600 },
@@ -41,6 +57,7 @@ const queueConfigs: QueueConfig[] = [
     concurrency: env?.WORKER_CONCURRENCY_SUBSCRIPTION_CHARGE ?? 2,
     description: 'Process recurring subscription charges',
     isMoneyMoving: true,
+    critical: true,
   },
   {
     name: 'ipfs-pin',
@@ -210,4 +227,104 @@ export async function closeAllQueues(): Promise<void> {
  */
 export function getQueueConfigs(): QueueConfig[] {
   return queueConfigs;
+}
+
+// ── Queue depth and age metrics (issue #1929) ─────────────────────────────────
+
+const waitingJobsGauge = createGauge({
+  name: 'queue_waiting_jobs',
+  help: 'Number of jobs waiting to be picked up by a worker, per BullMQ queue',
+  labelNames: ['queue', 'critical'] as const,
+});
+const oldestWaitingAgeGauge = createGauge({
+  name: 'queue_oldest_waiting_job_age_seconds',
+  help: 'Age in seconds of the oldest waiting job per BullMQ queue (0 when nothing is waiting)',
+  labelNames: ['queue', 'critical'] as const,
+});
+
+export interface QueueDepthStats {
+  queue: string;
+  critical: boolean;
+  waiting: number;
+  /** Age of the oldest waiting job in seconds; 0 when the queue has no waiting jobs. */
+  oldestWaitingAgeSeconds: number;
+}
+
+export function isCriticalQueue(name: string): boolean {
+  return CRITICAL_QUEUES.has(name) || queueConfigs.some((c) => c.name === name && c.critical);
+}
+
+/** Reads the waiting count and the age of the oldest waiting job for one queue. */
+export async function getQueueDepthStats(
+  queue: Queue,
+  now: number = Date.now(),
+): Promise<QueueDepthStats> {
+  const [waiting, [oldest]] = await Promise.all([
+    queue.getWaitingCount(),
+    // asc=true returns the earliest-enqueued waiting job first.
+    queue.getJobs(['waiting'], 0, 0, true),
+  ]);
+
+  return {
+    queue: queue.name,
+    critical: isCriticalQueue(queue.name),
+    waiting,
+    oldestWaitingAgeSeconds: oldest ? Math.max(0, (now - oldest.timestamp) / 1000) : 0,
+  };
+}
+
+/** Critical queues whose oldest waiting job has exceeded the alert threshold. */
+export function findStuckCriticalQueues(
+  stats: QueueDepthStats[],
+  maxWaitSeconds: number = CRITICAL_QUEUE_MAX_WAIT_SECONDS,
+): QueueDepthStats[] {
+  return stats.filter((s) => s.critical && s.oldestWaitingAgeSeconds > maxWaitSeconds);
+}
+
+/**
+ * Publishes depth and oldest-job age for every known queue (configured ones
+ * plus any created lazily through getQueue) and returns the stats.
+ */
+export async function collectQueueDepthMetrics(now: number = Date.now()): Promise<QueueDepthStats[]> {
+  const all = new Map(queues);
+  for (const name of [...queueConfigs.map((c) => c.name), ...CRITICAL_QUEUES]) {
+    if (!all.has(name)) all.set(name, getQueue(name));
+  }
+
+  const results = await Promise.all(
+    [...all.values()].map((queue) =>
+      getQueueDepthStats(queue, now).catch((err: unknown) => {
+        logger.warn({ err, queue: queue.name }, 'Could not read queue depth');
+        return null;
+      }),
+    ),
+  );
+
+  const stats = results.filter((s): s is QueueDepthStats => s !== null);
+  for (const s of stats) {
+    const labels = { queue: s.queue, critical: String(s.critical) };
+    waitingJobsGauge.set(labels, s.waiting);
+    oldestWaitingAgeGauge.set(labels, s.oldestWaitingAgeSeconds);
+  }
+
+  for (const stuck of findStuckCriticalQueues(stats)) {
+    logger.error(
+      { queue: stuck.queue, oldestWaitingAgeSeconds: stuck.oldestWaitingAgeSeconds, waiting: stuck.waiting },
+      'Critical queue is stuck: oldest waiting job exceeds the alert threshold',
+    );
+  }
+  return stats;
+}
+
+/** Starts the periodic depth exporter; returns a stop function for graceful shutdown. */
+export function startQueueDepthExporter(intervalMs = 15_000): () => void {
+  const tick = () => {
+    void collectQueueDepthMetrics().catch((err: unknown) => {
+      logger.warn({ err }, 'Queue depth collection failed');
+    });
+  };
+  tick();
+  const timer = setInterval(tick, intervalMs);
+  timer.unref();
+  return () => clearInterval(timer);
 }

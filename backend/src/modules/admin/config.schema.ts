@@ -21,6 +21,13 @@ const stroopsString = z
     }
   }, 'Must be a non-negative integer');
 
+/** Why the change is being made; recorded on the audit entry (issue #1923). */
+export const reasonSchema = z
+  .string({ required_error: 'reason is required' })
+  .trim()
+  .min(3, 'reason must be at least 3 characters')
+  .max(500, 'reason must be at most 500 characters');
+
 // ── Prepare schemas ───────────────────────────────────────────────────────────
 
 export const prepareSetFeeSchema = z.object({
@@ -48,22 +55,49 @@ export const preparePauseSchema = z.object({
 export const submitSetFeeSchema = z.object({
   feeBps: z.number().int().min(0).max(1000, 'fee_bps must be ≤ 1000 (10%)'),
   signedTxXdr: z.string().min(1, 'signedTxXdr is required'),
+  reason: reasonSchema,
 }).strict();
 
 export const submitSetMinTipAmountSchema = z.object({
   amount: stroopsString,
   signedTxXdr: z.string().min(1, 'signedTxXdr is required'),
+  reason: reasonSchema,
 }).strict();
 
 export const submitSetMinWithdrawalAmountSchema = z.object({
   amount: stroopsString,
   signedTxXdr: z.string().min(1, 'signedTxXdr is required'),
+  reason: reasonSchema,
 }).strict();
 
 export const submitPauseSchema = z.object({
   paused: z.boolean(),
   signedTxXdr: z.string().min(1, 'signedTxXdr is required'),
+  reason: reasonSchema,
 }).strict();
+
+// ── Maintenance mode (issue #1922) ────────────────────────────────────────────
+
+export const setMaintenanceSchema = z.object({
+  /** true blocks every non-GET route with 503; false restores writes. */
+  enabled: z.boolean(),
+  reason: reasonSchema,
+}).strict();
+
+// ── Config audit query (issue #1923) ─────────────────────────────────────────
+
+export const listConfigAuditLogsQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  offset: z.coerce.number().int().min(0).default(0),
+  action: z.string().optional(),
+  actorId: z.string().optional(),
+  target: z.string().optional(),
+  from: z.coerce.date().optional(),
+  to: z.coerce.date().optional(),
+}).strict().refine(
+  ({ from, to }) => from === undefined || to === undefined || from <= to,
+  { message: 'from must be earlier than or equal to to' },
+);
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -76,3 +110,5 @@ export type SubmitSetFeeInput = z.infer<typeof submitSetFeeSchema>;
 export type SubmitSetMinTipAmountInput = z.infer<typeof submitSetMinTipAmountSchema>;
 export type SubmitSetMinWithdrawalAmountInput = z.infer<typeof submitSetMinWithdrawalAmountSchema>;
 export type SubmitPauseInput = z.infer<typeof submitPauseSchema>;
+
+export type SetMaintenanceInput = z.infer<typeof setMaintenanceSchema>;

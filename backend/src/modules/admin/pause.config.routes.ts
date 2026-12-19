@@ -69,7 +69,7 @@ mergeOpenApiPaths({
             schema: {
               type: 'object',
               properties: signedTxXdrProperty,
-              required: ['signedTxXdr'],
+              required: ['signedTxXdr', 'reason'],
             },
           },
         },
