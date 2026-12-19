@@ -3,6 +3,12 @@ import { BadGatewayError } from '../../common/errors/AppError.js';
 import { logger } from '../../common/utils/logger.js';
 import { xCircuitBreaker, type CircuitBreaker } from './x.circuit-breaker.js';
 import { tracedFetchWithTimeout } from '../../common/utils/tracedFetchWithTimeout.js';
+import {
+  XRateLimitError,
+  parseRateLimitReset,
+  recordXRateLimited,
+  shouldRetryInline,
+} from './x.rate-limit.js';
 
 export interface XApiUser {
   id: string;
@@ -99,6 +105,8 @@ export class XApiClient {
           return await this.executeRequest<T>(path, options, attempt);
         } catch (err) {
           lastError = err;
+          // A long 429 must not be retried here: it would only burn more quota (issue #1932).
+          if (err instanceof XRateLimitError) throw err;
           if (attempt < this.maxRetries) {
             continue;
           }
@@ -172,16 +180,24 @@ export class XApiClient {
         // ignore parse error
       }
 
-      if (response.status === 429 && attempt < this.maxRetries) {
-        const delay = this.computeBackoffDelay(attempt, response.headers);
-        logger.warn(
-          { delay, attempt: attempt + 1, maxRetries: this.maxRetries },
-          'X API rate limited, retrying with backoff',
-        );
-        await new Promise((resolve) => setTimeout(resolve, delay));
-        throw new BadGatewayError(
-          errorBody?.detail ?? 'X API rate limit exceeded',
-        );
+      if (response.status === 429) {
+        const resetAt = parseRateLimitReset(response.headers);
+        const message = errorBody?.detail ?? 'X API rate limit exceeded';
+
+        if (attempt < this.maxRetries && shouldRetryInline(resetAt)) {
+          recordXRateLimited('retried');
+          const delay = this.computeBackoffDelay(attempt, response.headers);
+          logger.warn(
+            { delay, attempt: attempt + 1, maxRetries: this.maxRetries },
+            'X API rate limited, retrying with backoff',
+          );
+          await new Promise((resolve) => setTimeout(resolve, delay));
+          throw new BadGatewayError(message);
+        }
+
+        recordXRateLimited('surfaced');
+        logger.warn({ resetAt }, 'X API rate limited, giving up until reset');
+        throw new XRateLimitError(message, resetAt);
       }
 
       logger.warn(

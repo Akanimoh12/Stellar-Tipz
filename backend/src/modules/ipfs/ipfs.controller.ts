@@ -2,7 +2,7 @@ import type { Request, Response, NextFunction } from "express";
 import { BadRequestError } from "../../common/errors/AppError.js";
 import { cidParamSchema } from "./ipfs.schema.js";
 import { buildGatewayUrl } from "./ipfs.utils.js";
-import { pinImageToIpfs } from "./ipfs.service.js";
+import { pinImageToIpfs, resolveRetrievableUrl } from "./ipfs.service.js";
 
 /**
  * Controller for uploading and pinning an image file to IPFS.
@@ -53,7 +53,8 @@ export async function getGatewayUrlController(
     const { cid } = cidParamSchema.parse(req.params);
     const customGateway = typeof req.query.gateway === "string" ? req.query.gateway : undefined;
 
-    const url = buildGatewayUrl(cid, customGateway);
+    // Without a custom gateway, fail over to the secondary gateway if the primary is down (#1934).
+    const url = customGateway ? buildGatewayUrl(cid, customGateway) : await resolveRetrievableUrl(cid);
 
     res.json({
       status: "success",

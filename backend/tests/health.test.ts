@@ -46,9 +46,14 @@ import { createApp } from '../src/app.js';
 import { SorobanRpc } from '@stellar/stellar-sdk';
 import { prisma } from '../src/db/prisma.js';
 import { redis } from '../src/db/redis.js';
-import { checkIndexerHealth, createHealthRouter } from '../src/modules/health/health.routes.js';
+import {
+  checkIndexerHealth,
+  checkRedisHealth,
+  createHealthRouter,
+} from '../src/modules/health/health.routes.js';
 import {
   createHealthService,
+  HealthCheckDegraded,
   type DependencyName,
   type HealthDependencies,
 } from '../src/modules/health/health.service.js';
@@ -363,6 +368,108 @@ describe('health endpoints', () => {
           details: expect.objectContaining({ stalled: true }),
         }),
       );
+    });
+  });
+
+  describe('redis latency and memory (#1937)', () => {
+    const thresholds = { latencyDegradedMs: 100, memoryDegradedRatio: 0.8 };
+    const memoryInfo = (used: number, max: number) =>
+      `# Memory\r\nused_memory:${used}\r\nmaxmemory:${max}\r\n`;
+
+    it('passes with latency and memory details when Redis is healthy', async () => {
+      const client = {
+        ping: vi.fn().mockResolvedValue('PONG'),
+        info: vi.fn().mockResolvedValue(memoryInfo(500, 1000)),
+      };
+
+      const result = await checkRedisHealth(client, thresholds);
+
+      expect(result).not.toBeInstanceOf(HealthCheckDegraded);
+      expect(result).toMatchObject({ memoryRatio: 0.5, latencyDegradedMs: 100 });
+    });
+
+    it('reports degraded under a simulated slow Redis', async () => {
+      vi.useFakeTimers();
+      try {
+        const client = {
+          ping: vi.fn(() => new Promise((resolve) => setTimeout(() => resolve('PONG'), 2_000))),
+          info: vi.fn().mockResolvedValue(memoryInfo(100, 1000)),
+        };
+
+        const pending = checkRedisHealth(client, thresholds);
+        await vi.advanceTimersByTimeAsync(2_000);
+        const result = await pending;
+
+        expect(result).toBeInstanceOf(HealthCheckDegraded);
+        expect((result as HealthCheckDegraded).message).toMatch(/PING latency/);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('reports degraded when used memory ratio exceeds the threshold', async () => {
+      const client = {
+        ping: vi.fn().mockResolvedValue('PONG'),
+        info: vi.fn().mockResolvedValue(memoryInfo(900, 1000)),
+      };
+
+      const result = await checkRedisHealth(client, thresholds);
+
+      expect(result).toBeInstanceOf(HealthCheckDegraded);
+      expect((result as HealthCheckDegraded).message).toMatch(/memory usage 0.9/);
+    });
+
+    it('ignores the memory ratio when Redis has no maxmemory limit', async () => {
+      const client = {
+        ping: vi.fn().mockResolvedValue('PONG'),
+        info: vi.fn().mockResolvedValue(memoryInfo(900, 0)),
+      };
+
+      const result = await checkRedisHealth(client, thresholds);
+
+      expect(result).toMatchObject({ memoryRatio: null });
+    });
+
+    it('still evaluates latency when INFO is unavailable', async () => {
+      const client = {
+        ping: vi.fn().mockResolvedValue('PONG'),
+        info: vi.fn().mockRejectedValue(new Error('NOPERM')),
+      };
+
+      const result = await checkRedisHealth(client, thresholds);
+
+      expect(result).toMatchObject({ memoryRatio: null });
+    });
+
+    it('surfaces degraded readiness as HTTP 200 with the degraded check', async () => {
+      const dependencies = healthyDependencies();
+      dependencies.redis = vi
+        .fn()
+        .mockResolvedValue(new HealthCheckDegraded('Redis degraded: slow', { latencyMs: 2000 }));
+
+      const response = await buildHealthApp(dependencies, { cacheTtlMs: 0 }).get('/health/ready');
+
+      expect(response.status).toBe(200);
+      expect(response.body.status).toBe('degraded');
+      expect(response.body.checks).toContainEqual(
+        expect.objectContaining({
+          name: 'redis',
+          status: 'degraded',
+          message: 'Redis degraded: slow',
+          details: { latencyMs: 2000 },
+        }),
+      );
+    });
+
+    it('lets a hard failure outrank a degraded check', async () => {
+      const dependencies = healthyDependencies();
+      dependencies.redis = vi.fn().mockResolvedValue(new HealthCheckDegraded('slow'));
+      dependencies.postgres = vi.fn().mockRejectedValue(new Error('down'));
+
+      const response = await buildHealthApp(dependencies, { cacheTtlMs: 0 }).get('/health/ready');
+
+      expect(response.status).toBe(503);
+      expect(response.body.status).toBe('fail');
     });
   });
 

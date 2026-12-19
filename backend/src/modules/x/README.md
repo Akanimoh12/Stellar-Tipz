@@ -212,6 +212,33 @@ The module handles rate limits by:
 2. Falling back to cached data (if enabled)
 3. Logging rate limit events
 
+## Rate limits and the refresh queue (issue #1932)
+
+A 429 is waited out in-process only when X says it lifts within 5 seconds. Otherwise
+`XRateLimitError` (a `ServiceUnavailableError` carrying `resetAt`, read from
+`x-rate-limit-reset`, then `retry-after`) is thrown immediately: retrying would only
+burn quota.
+
+`xMetricsRefresh.worker` stops at the first `XRateLimitError`, delays the whole queue
+until `resetAt` with BullMQ's `worker.rateLimit()`, and returns the job to the queue
+without consuming an attempt. With no reset header it assumes a 15 minute window.
+`tipz_x_rate_limited_total{outcome}` counts these events.
+
+## Revoked OAuth tokens (issue #1933)
+
+`refreshXAccessToken(refreshToken)` calls the OAuth2 token endpoint (set
+`X_OAUTH_CLIENT_ID`, and `X_OAUTH_CLIENT_SECRET` for confidential clients). X answers
+`invalid_grant` when the user revoked access; that raises `XOAuthRevokedError` instead
+of being retried forever. `refreshXAccountToken(handle, refreshToken)` wraps it: on a
+revoked grant it calls `markXAccountDisconnected`, which sets `XAccount.status` to
+`DISCONNECTED`, records the reason, and sends each owning user a mandatory
+`x_reconnect_required` notification (`{ handle, reason }`) so the client can show a
+reconnect prompt. It is idempotent, so repeated failures notify once.
+
+The metrics refresh skips `DISCONNECTED` accounts. Call `markXAccountConnected(handle)`
+when the user re-authorises. Any code that stores a user refresh token must go through
+`refreshXAccountToken`.
+
 ## Best Practices
 
 1. **Enable fallback in production**: Set `useFallback: true` for better reliability

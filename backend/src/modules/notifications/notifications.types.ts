@@ -21,13 +21,15 @@ export type NotificationType =
   | 'security_event'
   | 'subscription_charge_failed'
   | 'subscription_failed'
-  | 'webhook_disabled';
+  | 'webhook_disabled'
+  | 'x_reconnect_required';
 
 /** Operational notifications that cannot be disabled by preference settings. */
 export type SystemNotificationType =
   | 'subscription_charge_failed'
   | 'subscription_failed'
-  | 'webhook_disabled';
+  | 'webhook_disabled'
+  | 'x_reconnect_required';
 
 export interface UnreadCountResponse {
   count: number;
