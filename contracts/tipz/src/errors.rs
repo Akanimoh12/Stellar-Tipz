@@ -6,6 +6,7 @@ use soroban_sdk::contracterror;
 /// on-chain error code, so existing codes must never be reused for a different meaning.
 /// Frontend messages for each variant live in `frontend-scaffold/src/helpers/error.ts`
 /// (`CONTRACT_ERROR_CODES`) and are kept in sync by a test that parses this file.
+/// The full table of codes, causes and remedies is in `docs/contract-errors.md`.
 #[contracterror(export = false)]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[repr(u32)]
