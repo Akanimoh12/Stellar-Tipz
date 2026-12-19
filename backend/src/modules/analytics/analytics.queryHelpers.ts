@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client';
-import { prisma } from '../../db/prisma.js';
+import { prismaRead } from '../../db/prisma.js';
 
 /**
  * Shared building blocks for the analytics read queries: time bucketing,
@@ -67,7 +67,7 @@ export interface ProfileSummary {
 /** Loads the profiles for a set of addresses in a single query. */
 export async function profilesByAddress(addresses: string[]): Promise<Map<string, ProfileSummary>> {
   if (addresses.length === 0) return new Map();
-  const users = await prisma.user.findMany({
+  const users = await prismaRead.user.findMany({
     where: { stellarAddress: { in: addresses } },
     select: { id: true, stellarAddress: true, username: true, displayName: true },
   });
