@@ -34,6 +34,63 @@ export function truncateStellarAddress(address: string | undefined | null): stri
 }
 
 /**
+ * Matches a Stellar public key (account G-address): "G" followed by 55 base32 characters.
+ */
+const STELLAR_PUBLIC_KEY_PATTERN = /\bG[A-Z2-7]{55}\b/g;
+
+/**
+ * Replaces every Stellar public key found inside a string with its truncated form.
+ *
+ * Used by the shared logger so that addresses embedded in free text are also partially
+ * redacted. The result keeps the first and last 4 characters, e.g. "GABC...WXYZ".
+ *
+ * @param text - Text that may contain Stellar addresses
+ * @returns The text with each address truncated
+ */
+export function truncateStellarAddressesInText(text: string): string {
+  return text.replace(STELLAR_PUBLIC_KEY_PATTERN, (address) => `${address.slice(0, 4)}...${address.slice(-4)}`);
+}
+
+/**
+ * Walks a log payload and truncates Stellar addresses in every string value.
+ *
+ * Plain objects and arrays are copied, not mutated. Other values (Errors, Dates, class
+ * instances, functions) are returned unchanged, and cyclic references are left as-is.
+ *
+ * @param value - Log payload to process
+ * @returns A copy of the payload with addresses truncated in string values
+ */
+export function redactStellarAddressesDeep(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
+  if (typeof value === 'string') {
+    return truncateStellarAddressesInText(value);
+  }
+
+  if (value === null || typeof value !== 'object') {
+    return value;
+  }
+
+  if (seen.has(value)) {
+    return value;
+  }
+  seen.add(value);
+
+  if (Array.isArray(value)) {
+    return value.map((item) => redactStellarAddressesDeep(item, seen));
+  }
+
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) {
+    return value;
+  }
+
+  const result: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value)) {
+    result[key] = redactStellarAddressesDeep(item, seen);
+  }
+  return result;
+}
+
+/**
  * Truncates email addresses to show only domain for logging.
  * 
  * Policy: Email addresses are truncated to show only the domain portion

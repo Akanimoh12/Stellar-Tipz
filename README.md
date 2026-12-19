@@ -541,6 +541,6 @@ Built with ❤️ for the Scaffold Stellar Hackathon
 
 ## Troubleshooting
 
-For common errors and their solutions, see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+For common errors and their solutions, see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). For every smart contract error code with its cause and remedy, see [docs/contract-errors.md](docs/contract-errors.md).
 
 

@@ -220,6 +220,7 @@ Stellar addresses in logs are truncated to prevent full address exposure while m
 
 - **Format**: `GXXX...XXXX` (first 4 and last 4 characters)
 - **Applied to**: `publicKey`, `recipientAddress`, `senderAddress`, and similar fields
+- **Shared logger**: `backend/src/common/utils/logger.ts` truncates every Stellar address in log fields and string values, including addresses inside free text. Full addresses are written only when `LOG_LEVEL` is `debug` or `trace`. Audit records stored in the database are not changed by this logger.
 - **Rationale**: Enables debugging correlation without exposing complete addresses
 
 #### Email Address Protection
