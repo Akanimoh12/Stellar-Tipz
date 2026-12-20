@@ -9,7 +9,7 @@ pub fn emit_subscription_change(env: &Env, subscriber: &Address, creator: &Addre
 /// Emit an immediate subscription tier change. No proration is applied: the new amount is charged at the next scheduled renewal.
 pub fn emit_subscription_tier_changed(env: &Env, subscriber: &Address, creator: &Address, old_amount: i128, new_amount: i128) {
     env.events().publish(
-        (symbol_short!("subscription_tier_changed"),),
+        (Symbol::new(env, "subscription_tier_changed"),),
         (1u32, subscriber.clone(), creator.clone(), old_amount, new_amount),
     );
 }

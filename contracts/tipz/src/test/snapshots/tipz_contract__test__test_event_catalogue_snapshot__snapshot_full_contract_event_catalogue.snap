@@ -1,5 +1,5 @@
 ---
-source: tipz/src/test/test_event_catalogue_snapshot.rs
+source: "src/test/test_event_catalogue_snapshot.rs"
 expression: snapshot
 ---
 [
