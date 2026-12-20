@@ -1,5 +1,5 @@
 ---
-source: "src/test/test_event_catalogue_snapshot.rs"
+source: tipz/src/test/test_event_catalogue_snapshot.rs
 expression: snapshot
 ---
 [
@@ -56,6 +56,7 @@ expression: snapshot
     "topics=[\"Symbol(ScSymbol(StringM(sub)))\", \"Symbol(ScSymbol(StringM(cancel)))\"]; payload_shape=[\"U32\", \"Address\", \"Address\"]",
     "topics=[\"Symbol(ScSymbol(StringM(sub)))\", \"Symbol(ScSymbol(StringM(exec)))\"]; payload_shape=[\"U32\", \"Address\", \"Address\", \"I128\", \"U32\", \"U64\"]",
     "topics=[\"Symbol(ScSymbol(StringM(sub)))\", \"Symbol(ScSymbol(StringM(change)))\"]; payload_shape=[\"U32\", \"Address\", \"Address\", \"I128\", \"U32\", \"U64\"]",
+    "topics=[\"Symbol(ScSymbol(StringM(subscription_tier_changed)))\"]; payload_shape=[\"U32\", \"Address\", \"Address\", \"I128\", \"I128\"]",
     "topics=[\"Symbol(ScSymbol(StringM(profile)))\", \"Symbol(ScSymbol(StringM(register)))\"]; payload_shape=[\"U32\", \"Address\", \"String\"]",
     "topics=[\"Symbol(ScSymbol(StringM(profile)))\", \"Symbol(ScSymbol(StringM(updated)))\"]; payload_shape=[\"U32\", \"Address\"]",
     "topics=[\"Symbol(ScSymbol(StringM(profile)))\", \"Symbol(ScSymbol(StringM(deregist)))\"]; payload_shape=[\"Address\", \"String\"]",
@@ -79,4 +80,3 @@ expression: snapshot
     "topics=[\"Symbol(ScSymbol(StringM(refund)))\", \"Symbol(ScSymbol(StringM(config)))\"]; payload_shape=[\"Address\", \"U64\", \"U64\", \"U32\", \"U32\"]",
     "topics=[\"Symbol(ScSymbol(StringM(subscription)))\", \"Symbol(ScSymbol(StringM(fail)))\"]; payload_shape=[\"U32\", \"Address\", \"Address\"]",
 ]
-
