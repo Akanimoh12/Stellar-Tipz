@@ -95,6 +95,7 @@ export const CONTRACT_ERROR_CODES: Record<number, string> = {
   60: "This token charges a transfer fee or does not transfer the exact amount, so it cannot be used for tips. Please use a standard token.", // NonStandardToken
   61: "This username is reserved. Please choose a different username.", // ReservedUsername
   62: "The token oracle price is stale. Please try again after a fresh price is available.", // StalePrice
+  63: "You have already approved this multisig proposal.", // AlreadyApproved
 };
 
 /**

@@ -97,6 +97,8 @@ pub enum ContractError {
     NonStandardToken = 60,
     /// Oracle price is older than the configured maximum age.
     StalePrice = 62,
+    /// A signer has already approved this multisig proposal.
+    AlreadyApproved = 63,
 }
 
 impl ContractError {
