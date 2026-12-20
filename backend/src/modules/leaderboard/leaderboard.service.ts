@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
-import { prisma } from '../../db/prisma.js';
+import { prisma, prismaRead } from '../../db/prisma.js';
 import { utcTimestamp } from '../../db/sql.js';
 import { NotFoundError } from '../../common/errors/AppError.js';
 import {
@@ -87,7 +87,7 @@ async function getRankedRows(
   const limit = page.limit === undefined ? Prisma.empty : Prisma.sql`LIMIT ${page.limit}`;
   const offset = page.offset ? Prisma.sql`OFFSET ${page.offset}` : Prisma.empty;
 
-  return prisma.$queryRaw<RankedRow[]>`
+  return prismaRead.$queryRaw<RankedRow[]>`
     SELECT "toAddress", SUM("amountStroops")::bigint AS "total", MAX("ledger") AS "reachedAtLedger"
     FROM "Tip"
     WHERE ${confirmedTipsFilter(since)}
@@ -101,7 +101,7 @@ async function getRankedRows(
 
 async function countRankedRows(since: Date | undefined): Promise<number> {
   // A hashed GROUP BY avoids COUNT(DISTINCT)'s sort of every tip.
-  const [row] = await prisma.$queryRaw<Array<{ count: bigint }>>`
+  const [row] = await prismaRead.$queryRaw<Array<{ count: bigint }>>`
     SELECT COUNT(*) AS "count" FROM (
       SELECT 1 FROM "Tip" WHERE ${confirmedTipsFilter(since)} GROUP BY "toAddress"
     ) AS "creators"
@@ -111,7 +111,7 @@ async function countRankedRows(since: Date | undefined): Promise<number> {
 
 async function hydrateEntries(rows: RankedRow[], firstRank: number): Promise<LeaderboardEntry[]> {
   const addresses = rows.map((row) => row.toAddress);
-  const users = await prisma.user.findMany({
+  const users = await prismaRead.user.findMany({
     where: { stellarAddress: { in: addresses }, deletedAt: null },
     select: { id: true, username: true, stellarAddress: true, deletedAt: true },
   });
@@ -159,7 +159,7 @@ export async function getLeaderboard(
 
   const addresses = category
     ? (
-        await prisma.user.findMany({
+        await prismaRead.user.findMany({
           where: { category, deletedAt: null },
           select: { stellarAddress: true },
         })
@@ -219,7 +219,7 @@ export async function getUserRank(
   window: TimeWindow,
 ): Promise<{ rank: number; totalTips: string; window: TimeWindow }> {
   const since = getSince(window);
-  const user = await prisma.user.findUnique({
+  const user = await prismaRead.user.findUnique({
     where: { id: userId },
     select: { stellarAddress: true, deletedAt: true },
   });
@@ -228,7 +228,7 @@ export async function getUserRank(
     throw new NotFoundError('User not found');
   }
 
-  const [ranked] = await prisma.$queryRaw<Array<{ rank: bigint; total: bigint }>>`
+  const [ranked] = await prismaRead.$queryRaw<Array<{ rank: bigint; total: bigint }>>`
     SELECT "rank", "total" FROM (
       SELECT "toAddress",
              SUM("amountStroops")::bigint AS "total",
@@ -259,7 +259,7 @@ export async function createLeaderboardSnapshot(
   const since = getSnapshotSince(period, now);
   const rows = await getRankedRows(since);
   const addresses = rows.map((row) => row.toAddress);
-  const users = await prisma.user.findMany({
+  const users = await prismaRead.user.findMany({
     where: { stellarAddress: { in: addresses }, deletedAt: null },
     select: { id: true, stellarAddress: true, deletedAt: true },
   });
