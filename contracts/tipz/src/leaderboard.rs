@@ -41,7 +41,7 @@ use crate::storage;
 use crate::types::{LeaderboardEntry, LeaderboardPeriod, Profile};
 
 /// Maximum number of entries retained on the leaderboard.
-pub const MAX_LEADERBOARD_SIZE: u32 = 50;
+pub const MAX_LEADERBOARD_SIZE: u32 = 100;
 
 // ── internal helpers ──────────────────────────────────────────────────────────
 

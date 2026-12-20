@@ -200,7 +200,7 @@ fn test_leaderboard_ordering() {
     assert!(board.get(1).unwrap().amount >= board.get(2).unwrap().amount);
 }
 
-/// When 51 creators have received tips only the top 50 must be retained; the
+/// When N+10 creators have received tips only the top N must be retained; the
 /// lowest-earning creator must be pruned.
 ///
 /// This test calls `leaderboard::update_leaderboard` directly inside the
@@ -214,20 +214,20 @@ fn test_leaderboard_max_size() {
 
     let mut addresses: soroban_sdk::Vec<Address> = soroban_sdk::Vec::new(&env);
     let mut i: u32 = 0;
-    while i < 51 {
+    while i < MAX_LEADERBOARD_SIZE + 10 {
         addresses.push_back(Address::generate(&env));
         i += 1;
     }
 
     env.as_contract(&contract_id, || {
         let mut i: u32 = 0;
-        while i < 51 {
+        while i < MAX_LEADERBOARD_SIZE + 10 {
             let addr = addresses.get(i).unwrap();
-            let tips = (51 - i) as i128 * 10_000_000;
+            let tips = (MAX_LEADERBOARD_SIZE + 10 - i) as i128 * 10_000_000;
             let profile = Profile {
                 owner: addr.clone(),
-                username: String::from_str(&env, CREATOR_NAMES[i as usize]),
-                display_name: String::from_str(&env, CREATOR_NAMES[i as usize]),
+                username: String::from_str(&env, "creator"),
+                display_name: String::from_str(&env, "Creator"),
                 bio: String::from_str(&env, ""),
                 website: String::from_str(&env, ""),
                 image_url: String::from_str(&env, ""),
@@ -263,14 +263,14 @@ fn test_leaderboard_max_size() {
         }
     });
 
-    let board = client.get_leaderboard(&crate::types::LeaderboardPeriod::AllTime, &50);
+    let board = client.get_leaderboard(&crate::types::LeaderboardPeriod::AllTime, &MAX_LEADERBOARD_SIZE);
     assert_eq!(
         board.len(),
         MAX_LEADERBOARD_SIZE,
         "leaderboard must retain at most {MAX_LEADERBOARD_SIZE} entries"
     );
 
-    let lowest = addresses.get(50).unwrap();
+    let lowest = addresses.get(MAX_LEADERBOARD_SIZE).unwrap();
     let mut found = false;
     let mut j: u32 = 0;
     while j < board.len() {
@@ -282,7 +282,7 @@ fn test_leaderboard_max_size() {
     }
     assert!(
         !found,
-        "lowest-tipped creator must be pruned from the top-50"
+        "lowest-tipped creator must be pruned from the top-N"
     );
 
     env.as_contract(&contract_id, || {
@@ -315,7 +315,7 @@ fn test_leaderboard_equal_amounts_stay_in_creation_order_and_cap() {
     client.send_tip(&tipper, &bob, &10_000_000, &msg, &false, &false, &None, &None);
     client.send_tip(&tipper, &carol, &10_000_000, &msg, &false, &false, &None, &None);
 
-    let board = client.get_leaderboard(&crate::types::LeaderboardPeriod::AllTime, &50);
+    let board = client.get_leaderboard(&crate::types::LeaderboardPeriod::AllTime, &MAX_LEADERBOARD_SIZE);
     assert_eq!(board.len(), 3);
     assert_eq!(board.get(0).unwrap().address, alice);
     assert_eq!(board.get(1).unwrap().address, bob);
@@ -332,7 +332,7 @@ fn test_leaderboard_equal_amounts_stay_in_creation_order_and_cap() {
         idx += 1;
     }
 
-    let board_after = client.get_leaderboard(&crate::types::LeaderboardPeriod::AllTime, &50);
+    let board_after = client.get_leaderboard(&crate::types::LeaderboardPeriod::AllTime, &MAX_LEADERBOARD_SIZE);
     assert_eq!(board_after.len(), cap as usize);
     assert!(
         board_after.iter().all(|entry| entry.amount == 10_000_000),
