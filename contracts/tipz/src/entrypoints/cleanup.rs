@@ -26,8 +26,11 @@
 
     /// Batch cleanup of inactive profiles (admin only).
     ///
-    /// Iterates over a list of addresses and removes those that meet inactivity
-    /// criteria. Capped at 20 per call to stay within resource limits.
+    /// The contract administrator calls this periodically, or when storage
+    /// pressure warrants removing abandoned profiles. Each target is checked
+    /// independently; profiles that are active, have a balance, or have not
+    /// passed the inactivity threshold are skipped. The batch is capped at 20
+    /// targets per call to stay within resource limits.
     ///
     /// Returns the number of profiles actually cleaned up.
     pub fn cleanup_inactive_profiles(
