@@ -1,0 +1,50 @@
+name: Environment Docs CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  env-docs:
+    name: Environment Docs Check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: cd backend && npm ci
+
+      - name: Validate env.md schema references
+        run: |
+          cd backend
+          # Check that env.md exists and has the expected structure
+          if [ ! -f docs/env.md ]; then
+            echo "❌ backend/docs/env.md is missing"
+            exit 1
+          fi
+
+          # Verify key fields are present in the docs
+          grep -q 'NODE_ENV' docs/env.md || { echo "❌ Missing NODE_ENV field"; exit 1; }
+          grep -q 'PORT' docs/env.md || { echo "❌ Missing PORT field"; exit 1; }
+          grep -q 'DATABASE_URL' docs/env.md || { echo "❌ Missing DATABASE_URL field"; exit 1; }
+          grep -q 'REDIS_URL' docs/env.md || { echo "❌ Missing REDIS_URL field"; exit 1; }
+          grep -q 'JWT_SECRET' docs/env.md || { echo "❌ Missing JWT_SECRET field"; exit 1; }
+          grep -q 'STELLAR_NETWORK' docs/env.md || { echo "❌ Missing STELLAR_NETWORK field"; exit 1; }
+          echo "✅ env.md has required fields"
+
+      - name: Run typecheck
+        run: cd backend && npm run typecheck
+
+      - name: Run lint
+        run: cd backend && npm run lint
