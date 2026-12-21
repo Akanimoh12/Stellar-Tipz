@@ -210,7 +210,7 @@ pub fn approve_action(env: &Env, signer: &Address, proposal_id: u32) -> Result<(
 
     // Check if already approved by this signer
     if proposal.approvals.contains(signer) {
-        return Err(ContractError::AlreadyVerified);
+        return Err(ContractError::AlreadyApproved);
     }
 
     // Add approval

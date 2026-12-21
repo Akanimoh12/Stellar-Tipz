@@ -262,6 +262,22 @@ fn test_approve_fails_after_threshold_change() {
 }
 
 #[test]
+fn test_duplicate_multisig_approval_is_rejected_and_not_counted() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let admin = Address::generate(&env);
+    let signer1 = Address::generate(&env);
+    let signer2 = Address::generate(&env);
+    let client = setup_test_contract_with_admin(&env, &admin);
+    client.set_multisig_config(&admin, &2, &vec![&env, signer1.clone(), signer2.clone()]);
+    let proposal_id = client.propose_action(&signer1, &Action::Pause);
+    assert_eq!(client.try_approve_action(&signer1, &proposal_id), Err(Ok(ContractError::AlreadyApproved)));
+    assert!(!client.is_paused(&PAUSE_ALL));
+    client.approve_action(&signer2, &proposal_id);
+    assert!(client.is_paused(&PAUSE_ALL));
+}
+
+#[test]
 fn test_proposal_created_after_config_change_executes_normally() {
     let env = Env::default();
     env.mock_all_auths();
