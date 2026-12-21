@@ -670,6 +670,21 @@ pub fn set_fee_collector(env: &Env, addr: &Address) {
     });
 }
 
+/// Return the configured batch-tip recipient limit, defaulting to 20.
+pub fn get_max_batch_size(env: &Env) -> u32 {
+    env.storage()
+        .instance()
+        .get(&ExtendedDataKey::MaxBatchTipSize)
+        .unwrap_or(crate::types::MAX_BATCH_TIP_SIZE)
+}
+
+/// Persist the configured batch-tip recipient limit.
+pub fn set_max_batch_size(env: &Env, max_batch_size: u32) {
+    env.storage()
+        .instance()
+        .set(&ExtendedDataKey::MaxBatchTipSize, &max_batch_size);
+}
+
 pub fn get_runtime_config(env: &Env) -> Option<RuntimeConfig> {
     env.storage().instance().get(&CacheKey::RuntimeConfig)
 }

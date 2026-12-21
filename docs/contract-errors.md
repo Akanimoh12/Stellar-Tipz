@@ -2,7 +2,7 @@
 
 This page lists every `ContractError` variant in `contracts/tipz/src/errors.rs`, with its on-chain code, the cause, and the remedy shown to users.
 
-The numeric code is the on-chain value (`Error(Contract, #n)`). Codes are never reused or renumbered. The user-facing messages are the `CONTRACT_ERROR_CODES` table in `frontend-scaffold/src/helpers/error.ts`. That table was cross-checked against `errors.rs` by reading: all 62 codes are present, and each frontend name matches the Rust variant with the same code.
+The numeric code is the on-chain value (`Error(Contract, #n)`). Codes are never reused or renumbered. The user-facing messages are the `CONTRACT_ERROR_CODES` table in `frontend-scaffold/src/helpers/error.ts`. That table was cross-checked against `errors.rs` by reading: all 64 codes are present, and each frontend name matches the Rust variant with the same code.
 
 | Code | Variant | Cause | Remedy for the user |
 |------|---------|-------|---------------------|
@@ -68,6 +68,8 @@ The numeric code is the on-chain value (`Error(Contract, #n)`). Codes are never 
 | 60 | `NonStandardToken` | The token does not transfer the exact amount (fee-on-transfer or rebasing). | Use a standard token. |
 | 61 | `ReservedUsername` | The username is reserved. | Choose a different username. |
 | 62 | `StalePrice` | The oracle price is older than the allowed maximum age. | Try again once a fresh price is available. |
+| 63 | `GoalLimitReached` | Creator has reached the maximum number of active goals allowed. | Complete or cancel an active goal. |
+| 64 | `DuplicateRecipient` | A batch tip contains the same creator more than once. | Include each recipient only once. |
 
 ## Alias constants
 

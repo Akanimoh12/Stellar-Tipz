@@ -18,6 +18,20 @@
         admin::propose_fee_change(&env, &caller, fee_bps)
     }
 
+    /// Set the maximum recipients accepted by a batch-tip invocation (1..=20).
+    pub fn set_max_batch_size(
+        env: Env,
+        caller: Address,
+        max_batch_size: u32,
+    ) -> Result<(), ContractError> {
+        admin::set_max_batch_size(&env, &caller, max_batch_size)
+    }
+
+    /// Return the effective batch-tip recipient limit.
+    pub fn get_max_batch_size(env: Env) -> u32 {
+        storage::get_max_batch_size(&env)
+    }
+
     /// Apply a pending withdrawal fee change.
     pub fn apply_fee_change(env: Env, caller: Address) -> Result<(), ContractError> {
         admin::apply_fee_change(&env, &caller)

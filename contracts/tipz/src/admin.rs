@@ -473,6 +473,30 @@ pub fn propose_fee_change_inner(env: &Env, fee_bps: u32) -> Result<(u32, u32), C
     Ok((old_bps, fee_bps))
 }
 
+/// Set the maximum number of recipients accepted by one batch-tip call.
+pub fn set_max_batch_size(
+    env: &Env,
+    caller: &Address,
+    max_batch_size: u32,
+) -> Result<(), ContractError> {
+    storage::extend_instance_ttl(env);
+    require_admin(env, caller)?;
+    require_no_multisig(env)?;
+    if max_batch_size == 0 || max_batch_size > crate::types::MAX_BATCH_TIP_SIZE {
+        return Err(ContractError::InvalidInput);
+    }
+    let previous = storage::get_max_batch_size(env);
+    storage::set_max_batch_size(env, max_batch_size);
+    log_admin_action(
+        env,
+        caller,
+        Symbol::new(env, "set_max_batch_size"),
+        u32_to_string(env, previous),
+        u32_to_string(env, max_batch_size),
+    );
+    Ok(())
+}
+
 /// Apply a pending withdrawal-fee change.
 pub fn apply_fee_change(env: &Env, caller: &Address) -> Result<(), ContractError> {
     storage::extend_instance_ttl(env);

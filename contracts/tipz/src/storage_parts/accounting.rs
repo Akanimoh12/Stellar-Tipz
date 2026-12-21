@@ -11,11 +11,11 @@ pub fn get_total_creators(env: &Env) -> u32 {
 }
 
 /// Increments the total registered creators counter by one.
-pub fn increment_total_creators(env: &Env) {
+pub fn increment_total_creators(env: &Env) -> Result<(), ContractError> {
     let total = get_total_creators(env);
-    env.storage()
-        .instance()
-        .set(&DataKey::TotalCreators, &(total + 1));
+    let next = total.checked_add(1).ok_or(ContractError::OverflowError)?;
+    env.storage().instance().set(&DataKey::TotalCreators, &next);
+    Ok(())
 }
 
 /// Decrements the total registered creators counter by one.
