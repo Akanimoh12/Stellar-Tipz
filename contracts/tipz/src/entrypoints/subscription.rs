@@ -1,4 +1,4 @@
-﻿    // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     // Subscriptions
 
     pub fn create_subscription(
@@ -9,6 +9,11 @@
         interval_days: u32,
     ) -> Result<crate::types::Subscription, ContractError> {
         subscription::create_subscription(&env, subscriber, creator, amount, interval_days)
+    }
+
+    /// Change an active subscription amount; the new amount applies at its next renewal without proration.
+    pub fn change_tier(env: Env, subscriber: Address, creator: Address, new_amount: i128) -> Result<crate::types::Subscription, ContractError> {
+        subscription::change_tier(&env, subscriber, creator, new_amount)
     }
 
     pub fn cancel_subscription(
