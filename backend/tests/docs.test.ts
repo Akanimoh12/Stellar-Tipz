@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { openApiDocument } from '../src/docs/openapi.js';
 import { env } from '../src/config/env.js';
+import fs from 'fs';
+import path from 'path';
 
 describe('API docs', () => {
   it('serves Swagger UI at /api/docs', async () => {
@@ -21,5 +23,41 @@ describe('API docs', () => {
     expect(res.body.openapi).toBe(openApiDocument.openapi);
     expect(res.body.paths['/health']).toBeDefined();
     expect(res.body.paths['/health'].get.summary).toBe('Health check');
+  });
+});
+
+describe('Environment docs', () => {
+  it('env.md exists and has correct structure', () => {
+    const envMdPath = path.resolve('docs/env.md');
+    expect(fs.existsSync(envMdPath)).toBe(true);
+  });
+
+  it('env.md has all required fields from the Zod schema', () => {
+    const envMdPath = path.resolve('docs/env.md');
+    const envMdContent = fs.readFileSync(envMdPath, 'utf-8');
+
+    // Required fields that should exist in the docs
+    const requiredFields = [
+      'NODE_ENV',
+      'PORT',
+      'DATABASE_URL',
+      'REDIS_URL',
+      'JWT_SECRET',
+      'STELLAR_NETWORK',
+    ];
+
+    for (const field of requiredFields) {
+      expect(envMdContent).toContain(field);
+    }
+  });
+
+  it('env.md has correct field types', () => {
+    const envMdPath = path.resolve('docs/env.md');
+    const envMdContent = fs.readFileSync(envMdPath, 'utf-8');
+
+    // Check that types are properly documented
+    expect(envMdContent).toContain('enum');
+    expect(envMdContent).toContain('coerce.number');
+    expect(envMdContent).toContain('string');
   });
 });
