@@ -78,7 +78,7 @@ export function registerGoalsDocs(): void {
 }
 ```
 
-The spec is immediately available at `/api/v1/docs/openapi.json`.
+The spec is immediately available at `/api/v1/docs/openapi.json` on the configured backend port.
 
 ### 2. Regenerate the SDK
 
@@ -92,7 +92,8 @@ This:
 1. Fetches the latest OpenAPI spec from the running backend
 2. Generates TypeScript types and API classes
 3. Builds the SDK
-4. Saves to `sdk/stellar-tipz-sdk/`
+4. Saves the OpenAPI document to `backend/openapi-generated.json`
+5. Saves generated client files to `sdk/stellar-tipz-sdk/`
 
 ### 3. Frontend Developer: Use the New Types
 
@@ -109,14 +110,14 @@ const goal = await goalsApi.createGoal({
 
 ### 4. CI Verification
 
-On every PR:
+Run this check locally or from a CI job before merging:
 ```bash
 ./scripts/verify-sdk-up-to-date.sh
 ```
 
 Fails if:
-- OpenAPI spec has changed since last generation
-- Generated SDK files are missing or stale
+- OpenAPI spec has changed since the committed snapshot
+- Generated SDK package files or the build entry point are missing
 
 Developer must regenerate locally and commit.
 
@@ -138,8 +139,11 @@ Developer must regenerate locally and commit.
 5. Writes `backend/openapi-generated.json` and `sdk/stellar-tipz-sdk/`
 
 **Requirements:**
-- Node.js and npm
-- `npm run dev` must work in `backend/`
+- Node.js 20+ and npm
+- `jq`
+- Backend dependencies installed (`npm ci --prefix backend`)
+- PostgreSQL and Redis available to the backend
+- A valid local `backend/.env` (start from `backend/.env.example`)
 
 **Output:**
 - `backend/openapi-generated.json` — committed OpenAPI spec (source of truth)
@@ -227,12 +231,16 @@ const profile = await getSdkClient().profiles.getProfileByUsername('alice');
 
 ## Publishing the SDK
 
-The generated SDK can be published to npm for third-party integrators:
+The generated SDK can be published to npm for third-party integrators. The repository provides `.github/workflows/publish-sdk.yml`; configure an `NPM_TOKEN` Actions secret with publish access to `@stellar-tipz/sdk` before using it. The token must never be committed.
+
+Push a semantic-version tag to generate, build, and publish the matching package version:
 
 ```bash
-cd sdk/stellar-tipz-sdk
-npm publish --access public
+git tag sdk-v1.0.1
+git push origin sdk-v1.0.1
 ```
+
+The same workflow can be run manually from GitHub Actions by supplying a semantic version. A published npm version cannot be reused.
 
 Or publish only to a private registry:
 
@@ -242,7 +250,7 @@ npm publish --registry https://your-private-registry.com
 
 **Package details:**
 - Name: `@stellar-tipz/sdk`
-- Version: Tracks backend version (e.g., `1.0.0`)
+- Version: Set from the SDK release tag (for example, `sdk-v1.0.1`)
 - Auto-generated with TypeScript + Axios
 
 ---
@@ -258,8 +266,8 @@ npm publish --registry https://your-private-registry.com
 
 **Fixes:**
 1. Ensure backend dependencies are installed: `cd backend && npm install`
-2. Check that port 3001 is available
-3. Try manually: `npm run dev` in `backend/` directory
+2. Check that the configured backend `PORT` is available (4000 by default)
+3. Try manually: `npm run dev` in the `backend/` directory
 
 ### Error: "OpenAPI spec is out of date"
 
@@ -295,8 +303,8 @@ Spec generated with 0 routes
 ```
 
 **Fixes:**
-1. Check backend server is actually running: `curl http://localhost:3001/health`
-2. Verify OpenAPI endpoint: `curl http://localhost:3001/api/v1/docs/openapi.json`
+1. Check backend server is actually running: `curl http://localhost:4000/health`
+2. Verify OpenAPI endpoint: `curl http://localhost:4000/api/v1/docs/openapi.json`
 3. Check feature modules are calling `registerAuthDocs()`, `registerGoalsDocs()`, etc.
 
 ---

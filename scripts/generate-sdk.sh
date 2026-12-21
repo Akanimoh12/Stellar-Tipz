@@ -1,91 +1,49 @@
-#!/bin/bash
-#
-# Generate TypeScript SDK from OpenAPI spec.
-#
-# This script uses @openapitools/openapi-generator-cli to generate a typed
-# TypeScript client from the OpenAPI spec. The client is committed to the repo
-# and updated whenever the spec changes.
-#
-# Usage: ./scripts/generate-sdk.sh
-#
+#!/usr/bin/env bash
+set -euo pipefail
 
-set -e
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BACKEND_DIR="$ROOT_DIR/backend"
+SPEC_FILE="$BACKEND_DIR/openapi-generated.json"
+OUTPUT_DIR="$ROOT_DIR/sdk/stellar-tipz-sdk"
+GENERATOR_CONFIG="$ROOT_DIR/sdk/openapi-generator-config.json"
 
-BACKEND_DIR="backend"
-SPEC_FILE="${BACKEND_DIR}/openapi-generated.json"
-OUTPUT_DIR="sdk/stellar-tipz-sdk"
-GENERATOR_CONFIG="sdk/openapi-generator-config.json"
+echo "Generating the Stellar Tipz TypeScript SDK..."
+(
+  cd "$BACKEND_DIR"
+  npx tsx scripts/generate-openapi-spec.ts "$SPEC_FILE"
+)
 
-echo "═══════════════════════════════════════════════════════════════"
-echo "Stellar Tipz TypeScript SDK Generation"
-echo "═══════════════════════════════════════════════════════════════"
-
-# Step 1: Generate the OpenAPI spec
-echo ""
-echo "Step 1: Generating OpenAPI spec from backend..."
-cd "${BACKEND_DIR}"
-npx tsx scripts/generate-openapi-spec.ts "$SPEC_FILE"
-cd ".."
-
-if [ ! -f "$SPEC_FILE" ]; then
-  echo "✗ Failed to generate spec file"
+if [[ ! -s "$SPEC_FILE" ]]; then
+  echo "OpenAPI generation did not produce $SPEC_FILE" >&2
   exit 1
 fi
 
-ROUTE_COUNT=$(jq '.paths | length' "$SPEC_FILE")
-echo "✓ Spec generated with $ROUTE_COUNT routes"
+ROUTE_COUNT="$(jq '.paths | length' "$SPEC_FILE")"
+if [[ "$ROUTE_COUNT" -lt 1 ]]; then
+  echo "Generated OpenAPI document contains no routes" >&2
+  exit 1
+fi
+echo "OpenAPI document contains $ROUTE_COUNT routes."
 
-# Step 2: Generate TypeScript client
-echo ""
-echo "Step 2: Generating TypeScript client..."
-if command -v npx &> /dev/null; then
-  npx @openapitools/openapi-generator-cli@2.x generate \
-    -i "$SPEC_FILE" \
-    -g typescript-axios \
-    -o "$OUTPUT_DIR" \
-    -c "$GENERATOR_CONFIG"
-else
-  echo "✗ npx not found. Install Node.js and npm."
+rm -rf "$OUTPUT_DIR"
+mkdir -p "$OUTPUT_DIR"
+npx --yes @openapitools/openapi-generator-cli@2.x generate \
+  -i "$SPEC_FILE" -g typescript-axios -o "$OUTPUT_DIR" -c "$GENERATOR_CONFIG"
+
+if [[ ! -s "$OUTPUT_DIR/package.json" ]]; then
+  echo "OpenAPI Generator did not produce an SDK package.json" >&2
   exit 1
 fi
 
-if [ ! -f "${OUTPUT_DIR}/package.json" ]; then
-  echo "✗ Client generation failed"
+(
+  cd "$OUTPUT_DIR"
+  npm install
+  npm run build
+)
+
+if [[ ! -s "$OUTPUT_DIR/dist/index.js" && ! -s "$OUTPUT_DIR/dist/index.ts" ]]; then
+  echo "Generated SDK entry point was not found under $OUTPUT_DIR/dist" >&2
   exit 1
 fi
 
-echo "✓ TypeScript client generated"
-
-# Step 3: Build the generated client
-echo ""
-echo "Step 3: Building generated client..."
-cd "$OUTPUT_DIR"
-npm install
-npm run build
-cd "../.."
-
-echo "✓ Client built successfully"
-
-# Step 4: Verify the client exports
-echo ""
-echo "Step 4: Verifying client exports..."
-if grep -q "export.*Api" "${OUTPUT_DIR}/dist/index.js" 2>/dev/null; then
-  echo "✓ Client exports verified"
-else
-  echo "⚠ Warning: Could not verify client exports"
-fi
-
-echo ""
-echo "═══════════════════════════════════════════════════════════════"
-echo "✓ SDK generation complete!"
-echo ""
-echo "Generated files:"
-echo "  - SDK: ${OUTPUT_DIR}"
-echo "  - OpenAPI spec: ${SPEC_FILE}"
-echo ""
-echo "Next steps:"
-echo "  1. Review the generated SDK in ${OUTPUT_DIR}"
-echo "  2. Commit ${SPEC_FILE} and ${OUTPUT_DIR} to version control"
-echo "  3. Update frontend imports to use the new SDK"
-echo "  4. Consider publishing to npm: npm publish ${OUTPUT_DIR}"
-echo "═══════════════════════════════════════════════════════════════"
+echo "SDK generated and built successfully: $OUTPUT_DIR"

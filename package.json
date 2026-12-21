@@ -21,7 +21,7 @@
     "test": "cd frontend-scaffold && npm run test",
     "coverage:check": "npm run coverage:check --prefix backend && npm run coverage:check --prefix frontend-scaffold",
     "load:test": "k6 run scripts/load-test.js",
-    "load:compare": "cd backend && npx --no-install tsx ../scripts/compare-load-baseline.ts",
+    "load:compare": "node scripts/compare-load-baseline.mjs",
     "sdk:generate": "bash scripts/generate-sdk.sh",
     "sdk:verify": "bash scripts/verify-sdk-up-to-date.sh",
     "docs:build": "bash scripts/build-docs.sh",
@@ -29,7 +29,7 @@
     "docs:api-generate": "npx tsx scripts/generate-api-docs.ts",
     "docs:contract-generate": "npx tsx scripts/generate-contract-docs.ts",
     "docs:contract-check": "npx tsx scripts/generate-contract-docs.ts --check",
-    "canary:check": "cd backend && npx --no-install tsx ../scripts/check-canary-metrics.ts"
+    "canary:check": "node scripts/check-canary-metrics.mjs"
   },
   "repository": {
     "type": "git",

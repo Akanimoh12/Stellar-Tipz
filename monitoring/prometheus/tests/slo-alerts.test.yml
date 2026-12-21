@@ -19,3 +19,39 @@ tests:
             exp_annotations:
               summary: API availability is rapidly consuming its error budget
               runbook_url: https://github.com/Akanimoh12/Stellar-Tipz/blob/main/docs/runbooks/api-slo-burn.md
+
+  - interval: 1m
+    input_series:
+      - series: 'app_http_request_duration_seconds_bucket{service="api",environment="production",le="1"}'
+        values: '0+1x65'
+      - series: 'app_http_request_duration_seconds_count{service="api",environment="production"}'
+        values: '0+100x65'
+    alert_rule_test:
+      - eval_time: 65m
+        alertname: ApiLatencyBudgetFastBurn
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: api
+              slo: api-latency
+            exp_annotations:
+              summary: API latency is rapidly consuming its error budget
+              runbook_url: https://github.com/Akanimoh12/Stellar-Tipz/blob/main/docs/runbooks/api-slo-burn.md
+
+  - interval: 1m
+    input_series:
+      - series: 'stellar_latest_finalized_ledger{environment="production"}'
+        values: '1000+100x65'
+      - series: 'indexer_last_processed_ledger{environment="production"}'
+        values: '900+100x65'
+    alert_rule_test:
+      - eval_time: 65m
+        alertname: IndexerFreshnessBudgetFastBurn
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: indexer
+              slo: indexer-freshness
+            exp_annotations:
+              summary: Indexer freshness is rapidly consuming its error budget
+              runbook_url: https://github.com/Akanimoh12/Stellar-Tipz/blob/main/docs/runbooks/indexer-freshness.md
