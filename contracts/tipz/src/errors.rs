@@ -99,6 +99,10 @@ pub enum ContractError {
     StalePrice = 62,
     /// A signer has already approved this multisig proposal.
     AlreadyApproved = 63,
+    /// Creator has reached the maximum number of active goals allowed.
+    GoalLimitReached = 63,
+    /// A recipient appears more than once in a single batch tip request.
+    DuplicateRecipient = 64,
 }
 
 impl ContractError {

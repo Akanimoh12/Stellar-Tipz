@@ -100,6 +100,17 @@ fn test_create_subscription() {
 }
 
 #[test]
+fn test_change_tier_keeps_subscription_and_due_date() {
+    let (_env, client, _contract_id, subscriber, creator, _sac) = setup_env();
+    let original = client.create_subscription(&subscriber, &creator, &100_000_000, &7);
+    let changed = client.change_tier(&subscriber, &creator, &250_000_000);
+    assert_eq!(changed.amount, 250_000_000);
+    assert_eq!(changed.next_due, original.next_due);
+    assert_eq!(changed.interval_days, original.interval_days);
+    assert_eq!(client.get_subscriptions(&subscriber).len(), 1);
+}
+
+#[test]
 fn test_charge_extends_subscription_ttl_past_ledger_window() {
     let (env, client, contract_id, subscriber, creator, _sac) = setup_env();
     client.create_subscription(&subscriber, &creator, &100_000_000, &7);

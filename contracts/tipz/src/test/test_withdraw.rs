@@ -416,3 +416,34 @@ fn test_withdraw_contract_has_insufficient_xlm() {
 
     assert_eq!(result, Err(Ok(ContractError::InsufficientBalance)));
 }
+
+ 
+#[test]
+fn test_quote_fee_matches_actual_withdrawal() {
+    let (env, client, _contract_id, creator, fee_collector, token_address) = setup_env();
+    let amount = 10_000_000_i128;
+    let (fee, net) = client.quote_fee(&amount, &token_address);
+    assert_eq!(fee, 200_000);
+    assert_eq!(net, amount - fee);
+    let token_client = token::TokenClient::new(&env, &token_address);
+    let creator_before = token_client.balance(&creator);
+    let collector_before = token_client.balance(&fee_collector);
+    client.withdraw_tips(&creator, &amount);
+    assert_eq!(token_client.balance(&creator) - creator_before, net);
+    assert_eq!(token_client.balance(&fee_collector) - collector_before, fee);
+}
+
+#[test]
+fn test_quote_fee_rejects_unknown_token_and_nonpositive_amount() {
+    let (env, client, _contract_id, _creator, _fee_collector, _token_address) = setup_env();
+    let unknown_token = Address::generate(&env);
+    assert_eq!(
+        client.try_quote_fee(&1_000_000, &unknown_token),
+        Err(Ok(ContractError::TokenNotAccepted))
+    );
+    let native_token = client.get_config().native_token;
+    assert_eq!(
+        client.try_quote_fee(&0, &native_token),
+        Err(Ok(ContractError::InvalidAmount))
+    );
+}

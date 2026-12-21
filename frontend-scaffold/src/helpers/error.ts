@@ -96,6 +96,8 @@ export const CONTRACT_ERROR_CODES: Record<number, string> = {
   61: "This username is reserved. Please choose a different username.", // ReservedUsername
   62: "The token oracle price is stale. Please try again after a fresh price is available.", // StalePrice
   63: "You have already approved this multisig proposal.", // AlreadyApproved
+  63: "This creator has reached the maximum number of active goals.", // GoalLimitReached
+  64: "A recipient appears more than once in this batch. Include each creator only once.", // DuplicateRecipient
 };
 
 /**

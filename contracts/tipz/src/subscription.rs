@@ -6,6 +6,23 @@ use crate::storage::{self, ExtendedDataKey};
 use crate::tips;
 use crate::types::Subscription;
 
+/// Change the amount of an active subscription immediately. No proration is
+/// applied; the new amount is charged at the next renewal, preserving its ID
+/// and due date.
+pub fn change_tier(env: &Env, subscriber: Address, creator: Address, new_amount: i128) -> Result<Subscription, ContractError> {
+    subscriber.require_auth();
+    if new_amount <= 0 { return Err(ContractError::InvalidAmount); }
+    let key = ExtendedDataKey::Subscription(subscriber.clone(), creator.clone());
+    let mut sub: Subscription = env.storage().persistent().get(&key).ok_or(ContractError::NotFound)?;
+    if !sub.active { return Err(ContractError::NotFound); }
+    let old_amount = sub.amount;
+    sub.amount = new_amount;
+    env.storage().persistent().set(&key, &sub);
+    storage::bump_subscription_ttl(env, &subscriber, &creator);
+    events::emit_subscription_tier_changed(env, &subscriber, &creator, old_amount, new_amount);
+    Ok(sub)
+}
+
 /// Create a new recurring tip subscription.
 pub fn create_subscription(
     env: &Env,

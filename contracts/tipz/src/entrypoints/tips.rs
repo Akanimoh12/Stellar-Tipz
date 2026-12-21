@@ -52,7 +52,7 @@
     ///
     /// # Parameters
     /// - `from` â€“ the address sending all tips (must authenticate)
-    /// - `recipients` â€“ Vec<(creator_address, amount)>, max 5 entries, max 5 XLM per tip
+    /// - `recipients` â€“ Vec<(creator_address, amount)>, max 20 entries, max 5 XLM per tip
     /// - `message` â€“ optional message (max 280 chars, sent with all tips)
     ///
     /// # Returns
@@ -73,6 +73,29 @@
         message: String,
     ) -> Result<u32, ContractError> {
         tips::batch_tip(&env, &from, recipients, &message)
+    }
+
+    /// Return the fee and net amount for a withdrawal in the requested token.
+    /// Native XLM withdrawals use the configured fee; accepted non-native tokens
+    /// currently have fee-free withdrawals.
+    pub fn quote_fee(
+        env: Env,
+        amount: i128,
+        token: Address,
+    ) -> Result<(i128, i128), ContractError> {
+        if !storage::is_initialized(&env) {
+            return Err(ContractError::NotInitialized);
+        }
+        if amount <= 0 {
+            return Err(ContractError::InvalidAmount);
+        }
+        if token == storage::get_native_token(&env) {
+            crate::fees::calculate_fee(amount, storage::get_fee_bps(&env))
+        } else if crate::multitoken::is_token_accepted(&env, &token) {
+            Ok((0, amount))
+        } else {
+            Err(ContractError::TokenNotAccepted)
+        }
     }
 
     /// Withdraw accumulated tips (fee deducted).

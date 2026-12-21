@@ -8,7 +8,7 @@
 ///
 /// # Parameters
 /// - `tipper` â€“ the address sending all tips (must authenticate)
-/// - `recipients` â€“ Vec<(creator_address, amount_in_stroops)>, max 5 entries
+/// - `recipients` â€“ Vec<(creator_address, amount_in_stroops)>, max 20 entries by default
 /// - `message` â€“ single message for all tips in the batch (max 280 chars)
 ///
 /// # Returns
@@ -16,7 +16,8 @@
 /// (which reverts the entire batch).
 ///
 /// # Errors
-/// - [`ContractError::BatchTooLarge`] if more than MAX_BATCH_TIP_SIZE recipients
+/// - [`ContractError::BatchTooLarge`] if more than the configured maximum recipients
+/// - [`ContractError::DuplicateRecipient`] if a creator appears more than once
 /// - [`ContractError::InvalidInput`] if recipients is empty
 /// - [`ContractError::NotRegistered`] if any recipient doesn't have a profile
 /// - [`ContractError::CannotTipSelf`] if tipper tries to tip themselves
@@ -29,14 +30,13 @@ pub fn batch_tip(
     recipients: Vec<(Address, i128)>,
     message: &String,
 ) -> Result<u32, ContractError> {
-    use crate::types::MAX_BATCH_TIP_SIZE;
-
-    // Validation: check batch size
-    let batch_len = recipients.len() as u32;
+    // Validate size before authentication, storage reads, or transfers.
+    let batch_len = recipients.len();
+    let max_batch_size = storage::get_max_batch_size(env);
     if batch_len == 0 {
         return Err(ContractError::InvalidInput);
     }
-    if batch_len > MAX_BATCH_TIP_SIZE {
+    if batch_len > max_batch_size {
         return Err(ContractError::BatchTooLarge);
     }
 
@@ -64,8 +64,13 @@ pub fn batch_tip(
     // Validate all recipients exist and pass pre-flight checks before any transfers
     // This ensures all-or-nothing: if any recipient is invalid, entire batch reverts
     let mut profiles = Vec::new(env);
+    let mut seen_recipients = Vec::new(env);
     for i in 0..batch_len {
         let (creator, amount) = recipients.get(i).unwrap();
+        if seen_recipients.contains(&creator) {
+            return Err(ContractError::DuplicateRecipient);
+        }
+        seen_recipients.push_back(creator.clone());
         
         // Check creator exists
         let profile = storage::get_profile_opt(env, &creator)

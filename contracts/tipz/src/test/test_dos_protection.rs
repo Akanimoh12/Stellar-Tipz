@@ -574,6 +574,34 @@ fn test_cleanup_inactive_profiles_batch() {
     }
 }
 
+#[test]
+fn test_cleanup_batch_with_nothing_eligible_returns_zero() {
+    let (env, _contract_id, client) = setup();
+    let admin = client.get_config().admin;
+    let target = Address::generate(&env);
+    register_user(&env, &client, &target, "activeuser");
+    let targets = soroban_sdk::vec![&env, target.clone()];
+    assert_eq!(client.cleanup_inactive_profiles(&admin, &targets, &20), 0);
+    assert!(client.try_get_profile(&target).is_ok());
+}
+
+#[test]
+fn test_cleanup_batch_removes_only_eligible_profiles() {
+    let (env, _contract_id, client) = setup();
+    let admin = client.get_config().admin;
+    let old = Address::generate(&env);
+    let active = Address::generate(&env);
+    register_user(&env, &client, &old, "olduser");
+    register_user(&env, &client, &active, "activeuser");
+    env.ledger().set_timestamp(env.ledger().timestamp() + types::INACTIVE_PROFILE_THRESHOLD_SECS + 1);
+    // Refresh the second profile's activity after the time jump.
+    env.as_contract(&_contract_id, || storage::set_creator_last_active(&env, &active, env.ledger().timestamp()));
+    let targets = soroban_sdk::vec![&env, old.clone(), active.clone()];
+    assert_eq!(client.cleanup_inactive_profiles(&admin, &targets, &20), 1);
+    assert_eq!(client.try_get_profile(&old), Err(Ok(ContractError::NotRegistered)));
+    assert!(client.try_get_profile(&active).is_ok());
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // STORAGE COST ANALYSIS
 // ═══════════════════════════════════════════════════════════════════════════

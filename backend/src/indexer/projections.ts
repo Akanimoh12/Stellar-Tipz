@@ -16,6 +16,20 @@ import {
   projectSubscriptionCreated,
 } from './projections/subscription.js';
 import { projectCreditScoreUpdated } from './projections/credit.js';
+import { projectionTracer } from './projections/index.js';
+
+/** Run one projection with a duration metric and a `projection:<topic>` span. */
+async function timedProjection<T>(
+  projectionName: string,
+  run: () => Promise<T>,
+): Promise<T> {
+  const timer = projectionTracer.timeWithSpan(projectionName);
+  try {
+    return await run();
+  } finally {
+    timer.end();
+  }
+}
 
 /**
  * Per-topic projection handlers. Each handler lives in its own module under
@@ -51,7 +65,7 @@ export async function projectEvent(event: DecodedEvent): Promise<void> {
   if (isNewEvent) observeContractEvent(event);
 
   if (TIP_TOPICS.has(event.topic)) {
-    await projectTip(event);
+    await timedProjection(event.topic, () => projectTip(event));
     if (isNewEvent) {
       await publishProjection(event);
     }
@@ -61,7 +75,7 @@ export async function projectEvent(event: DecodedEvent): Promise<void> {
 
   const handler = PROJECTIONS[event.topic];
   if (handler) {
-    await handler(event, isNewEvent);
+    await timedProjection(event.topic, () => handler(event, isNewEvent));
   } else if (!REFUND_TOPICS.has(event.topic)) {
     // Unknown event type or version (issue #1261). The raw event was already
     // persisted to EventLog above, so it can be replayed once a decoder ships.
@@ -73,7 +87,7 @@ export async function projectEvent(event: DecodedEvent): Promise<void> {
     recordUnknownEvent();
   }
   if (REFUND_TOPICS.has(event.topic)) {
-    await projectRefund(event);
+    await timedProjection(event.topic, () => projectRefund(event));
   }
 
   if (isNewEvent) {

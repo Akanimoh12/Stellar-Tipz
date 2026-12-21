@@ -1,100 +1,72 @@
 #!/usr/bin/env node
 /**
- * Generate OpenAPI spec file from the live API.
- *
- * This script starts the backend temporarily to generate the full OpenAPI spec,
- * saves it to a file, then shuts down. Used by the build and by CI to verify
- * the spec is complete and up-to-date.
+ * Generate the OpenAPI document from the running backend API.
  *
  * Usage: npx tsx scripts/generate-openapi-spec.ts [output-path]
  * Default output: backend/openapi-generated.json
  */
 
-import fetch from 'node-fetch';
-import fs from 'fs';
-import path from 'path';
-import { spawn } from 'child_process';
-import { fileURLToPath } from 'url';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const outputPath = process.argv[2] || path.join(__dirname, '../openapi-generated.json');
-const maxWaitTime = 30000; // 30 seconds to start server
-const specUrl = 'http://localhost:3001/api/v1/docs/openapi.json';
+const port = process.env.PORT || '4000';
+const apiBasePath = process.env.API_BASE_PATH || '/api/v1';
+const specUrl = `http://127.0.0.1:${port}${apiBasePath}/docs/openapi.json`;
+const startupTimeoutMs = 30_000;
 
-async function wait(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function isServerReady(): Promise<boolean> {
   try {
-    const res = await fetch(specUrl);
-    return res.ok;
+    const response = await fetch(specUrl);
+    return response.ok;
   } catch {
     return false;
   }
 }
 
-async function getSpec(): Promise<Record<string, unknown>> {
-  const res = await fetch(specUrl);
-  if (!res.ok) throw new Error(`Failed to fetch spec: ${res.status}`);
-  return (await res.json()) as Record<string, unknown>;
-}
-
-async function main() {
-  console.log('Starting backend server to generate OpenAPI spec...');
-
-  // Start dev server
+async function main(): Promise<void> {
+  console.log(`Starting backend server; waiting for ${specUrl}...`);
   const server = spawn('npm', ['run', 'dev'], {
-    cwd: path.join(__dirname, '..'),
-    stdio: 'pipe',
+    cwd: path.resolve(__dirname, '..'),
+    stdio: 'inherit',
+    env: process.env,
   });
 
   let ready = false;
-  let attempts = 0;
-  const maxAttempts = 300; // 30 seconds with 100ms intervals
-
-  // Wait for server to be ready
-  while (!ready && attempts < maxAttempts) {
-    try {
-      ready = await isServerReady();
-      if (ready) break;
-    } catch {
-      // Not ready yet
+  const deadline = Date.now() + startupTimeoutMs;
+  while (!ready && Date.now() < deadline) {
+    if (server.exitCode !== null) {
+      throw new Error(`Backend server exited before becoming ready (code ${server.exitCode})`);
     }
-    await wait(100);
-    attempts++;
+    ready = await isServerReady();
+    if (!ready) await sleep(250);
   }
 
   if (!ready) {
-    console.error('✗ Server did not start within timeout');
-    server.kill();
-    process.exit(1);
+    server.kill('SIGTERM');
+    throw new Error(`Backend server did not expose OpenAPI within ${startupTimeoutMs}ms`);
   }
 
-  console.log('✓ Server started, fetching OpenAPI spec...');
-
   try {
-    const spec = await getSpec();
-    const output = JSON.stringify(spec, null, 2);
-    fs.writeFileSync(outputPath, output, 'utf-8');
-    console.log(`✓ OpenAPI spec written to: ${outputPath}`);
-
-    // Validate spec has routes
-    const pathCount = Object.keys(spec.paths || {}).length;
-    console.log(`  Spec contains ${pathCount} documented routes`);
-
-    if (pathCount < 10) {
-      console.warn('  ⚠ Warning: spec has very few routes, may be incomplete');
-    }
-  } catch (error) {
-    console.error('✗ Failed to fetch spec:', error);
-    process.exit(1);
+    const response = await fetch(specUrl);
+    if (!response.ok) throw new Error(`OpenAPI endpoint returned HTTP ${response.status}`);
+    const spec = await response.json() as { paths?: Record<string, unknown> };
+    const routeCount = Object.keys(spec.paths ?? {}).length;
+    if (routeCount < 1) throw new Error('OpenAPI document contains no paths');
+    fs.mkdirSync(path.dirname(path.resolve(outputPath)), { recursive: true });
+    fs.writeFileSync(outputPath, JSON.stringify(spec, null, 2) + '\n', 'utf8');
+    console.log(`Wrote ${routeCount} OpenAPI paths to ${outputPath}`);
   } finally {
-    server.kill();
+    server.kill('SIGTERM');
   }
 }
 
-main().catch((error) => {
-  console.error('Error:', error);
-  process.exit(1);
+main().catch((error: unknown) => {
+  console.error('OpenAPI generation failed:', error);
+  process.exitCode = 1;
 });

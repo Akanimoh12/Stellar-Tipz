@@ -1,6 +1,8 @@
 import type { NextFunction, Request, Response } from "express";
 import { config } from "../../config/index.js";
 import { logger } from "../utils/logger.js";
+import { patchRequestContext } from "./requestContext.js";
+import { patchRequestContext } from "./requestContext.js";
 
 /**
  * Request timeout + client-disconnect AbortSignal middleware (issue #090).
@@ -17,6 +19,7 @@ import { logger } from "../utils/logger.js";
 export function requestTimeoutAndSignal(req: Request, res: Response, next: NextFunction): void {
   const timeoutMs = (config as unknown as { timeouts?: { requestMs: number } })?.timeouts?.requestMs ?? 30_000;
   const controller = new AbortController();
+  const deadlineMs = Date.now() + timeoutMs;
   // Expose signal on request for downstream handlers. In Node 20+,
   // IncomingMessage has a getter-only `signal` (fetch integration), so plain
   // assignment throws "Cannot set property signal which has only a getter"
@@ -32,6 +35,11 @@ export function requestTimeoutAndSignal(req: Request, res: Response, next: NextF
       enumerable: true,
     });
   }
+
+  patchRequestContext({ deadlineMs: Date.now() + timeoutMs, signal: controller.signal });
+  // Expose deadline for outbound budget derivation (issue #1919).
+  (req as unknown as { requestDeadlineMs?: number }).requestDeadlineMs = deadlineMs;
+  patchRequestContext({ deadlineMs, signal: controller.signal });
 
   let timedOut = false;
   const timeout = setTimeout(() => {

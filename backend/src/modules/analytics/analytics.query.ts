@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client';
-import { prisma } from '../../db/prisma.js';
+import { prisma, prismaRead } from '../../db/prisma.js';
 import { utcTimestamp } from '../../db/sql.js';
 import { logger } from '../../common/utils/logger.js';
 import { NotFoundError } from '../../common/errors/AppError.js';
@@ -47,13 +47,13 @@ export async function getDailyAnalytics(
 
   return cachedAnalytics({ kind: 'rollup' }, 'daily', { startDate, endDate, limit, offset }, async () => {
     const [rows, total] = await Promise.all([
-      prisma.analyticsDaily.findMany({
+      prismaRead.analyticsDaily.findMany({
         where,
         orderBy: { date: 'desc' },
         take: limit,
         skip: offset,
       }),
-      prisma.analyticsDaily.count({ where }),
+      prismaRead.analyticsDaily.count({ where }),
     ]);
 
     return {
@@ -92,7 +92,7 @@ export async function getAnalyticsSummary(
 
   return cachedAnalytics({ kind: 'rollup' }, 'summary', { startDate, endDate }, async () => {
     // One aggregate row instead of loading every day into memory.
-    const { _sum: totals } = await prisma.analyticsDaily.aggregate({
+    const { _sum: totals } = await prismaRead.analyticsDaily.aggregate({
       where,
       _sum: { totalTips: true, totalVolume: true, newUsers: true, activeUsers: true },
     });
@@ -138,7 +138,7 @@ export async function getTipVolume(
     const wholeDaysEnd = new Date(Math.min(utcDayStart(endExclusive).getTime(), utcDayStart(new Date()).getTime()));
     const covered = new Set<number>();
     if (firstWholeDay < wholeDaysEnd) {
-      const rolled = await prisma.$queryRaw<Array<{ day: Date; bucket: string; total: bigint; count: number }>>`
+      const rolled = await prismaRead.$queryRaw<Array<{ day: Date; bucket: string; total: bigint; count: number }>>`
         SELECT "date" AS "day", ${bucketLabel(granularity, Prisma.sql`"date"::timestamp`)} AS "bucket",
                "totalVolume" AS "total", "totalTips" AS "count"
         FROM "AnalyticsDaily"
@@ -160,7 +160,7 @@ export async function getTipVolume(
         ranges.map(([from, to]) => Prisma.sql`("createdAt" >= ${utcTimestamp(from)} AND "createdAt" < ${utcTimestamp(to)})`),
         ' OR ',
       );
-      const raw = await prisma.$queryRaw<Array<{ bucket: string; total: bigint; count: number }>>`
+      const raw = await prismaRead.$queryRaw<Array<{ bucket: string; total: bigint; count: number }>>`
         SELECT ${bucketLabel(granularity)} AS "bucket", SUM("amountStroops")::bigint AS "total", COUNT(*)::int AS "count"
         FROM "Tip"
         WHERE "status" = 'CONFIRMED' AND (${inRanges})
@@ -193,14 +193,14 @@ export async function getTopTippers(
     const skip = (page - 1) * limit;
 
     // Read one indexed page of the precomputed ranking (see refreshTipperRollup).
-    const [{ ranked }] = await prisma.$queryRaw<Array<{ ranked: number | null }>>`
+    const [{ ranked }] = await prismaRead.$queryRaw<Array<{ ranked: number | null }>>`
       SELECT MAX("rank") AS "ranked" FROM "TipperRollup"
     `;
     let rows: Array<{ fromAddress: string; total: bigint; count: number }>;
     let total: number;
     if (ranked !== null) {
       total = ranked;
-      rows = await prisma.$queryRaw`
+      rows = await prismaRead.$queryRaw`
         SELECT "fromAddress", "totalStroops" AS "total", "tipCount" AS "count"
         FROM "TipperRollup"
         WHERE "rank" > ${skip}
@@ -210,7 +210,7 @@ export async function getTopTippers(
     } else {
       // The rollup has not been built yet: aggregate live, same order.
       const [page, [counted]] = await Promise.all([
-        prisma.$queryRaw<Array<{ fromAddress: string; total: bigint; count: number }>>`
+        prismaRead.$queryRaw<Array<{ fromAddress: string; total: bigint; count: number }>>`
           SELECT "fromAddress", SUM("amountStroops")::bigint AS "total", COUNT(*)::int AS "count"
           FROM "Tip"
           GROUP BY "fromAddress"
@@ -218,7 +218,7 @@ export async function getTopTippers(
           LIMIT ${limit} OFFSET ${skip}
         `,
         // A hashed GROUP BY avoids COUNT(DISTINCT)'s sort of every row.
-        prisma.$queryRaw<Array<{ total: bigint }>>`
+        prismaRead.$queryRaw<Array<{ total: bigint }>>`
           SELECT COUNT(*) AS "total" FROM (SELECT 1 FROM "Tip" GROUP BY "fromAddress") AS "tippers"
         `,
       ]);
@@ -266,7 +266,7 @@ async function computeActiveUsers(
   const { start, end } = resolveRange(startDate, endDate);
 
   // At most one row per day from the rollup table, so bucketing here is cheap.
-  const rows = await prisma.analyticsDaily.findMany({
+  const rows = await prismaRead.analyticsDaily.findMany({
     where: { date: { gte: start, lte: end } },
     orderBy: { date: 'asc' },
   });
@@ -320,7 +320,7 @@ export async function getCreatorAnalytics(
 ): Promise<CreatorAnalyticsResponse> {
   logger.info({ username, startDate, endDate, granularity }, 'Fetching creator analytics');
 
-  const user = await prisma.user.findUnique({
+  const user = await prismaRead.user.findUnique({
     where: { username },
     select: { id: true, stellarAddress: true, username: true, displayName: true },
   });
@@ -350,7 +350,7 @@ async function computeCreatorAnalytics(
   `;
 
   const [[totals], series, tippers] = await Promise.all([
-    prisma.$queryRaw<
+    prismaRead.$queryRaw<
       Array<{
         count: number;
         volume: bigint;
@@ -384,7 +384,7 @@ async function computeCreatorAnalytics(
       GROUP BY 1
       ORDER BY 1 ASC
     `,
-    prisma.$queryRaw<Array<{ fromAddress: string; total: bigint; count: number }>>`
+    prismaRead.$queryRaw<Array<{ fromAddress: string; total: bigint; count: number }>>`
       SELECT "fromAddress", SUM("amountStroops")::bigint AS "total", COUNT(*)::int AS "count"
       FROM "Tip" WHERE ${received}
       GROUP BY "fromAddress"

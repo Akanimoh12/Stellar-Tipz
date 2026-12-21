@@ -5,15 +5,19 @@ use soroban_sdk::{contracttype, Address, String, Symbol};
 /// Maximum number of registered profiles to prevent storage DoS attacks.
 pub const MAX_PROFILES: u32 = 10_000;
 
+/// Default maximum number of simultaneously active goals per creator.
+/// Can be overridden via `set_max_active_goals` (admin operation).
+pub const MAX_ACTIVE_GOALS_DEFAULT: u32 = 5;
+
 /// Maximum tip message length in characters.
 pub const MAX_MESSAGE_LENGTH: u32 = 280;
 
 /// Maximum number of blocked tippers a creator can keep on-chain.
 pub const MAX_CREATOR_BLOCKED_TIPPERS: u32 = 100;
 
-/// Maximum batch tips per batch_tip call.
-/// Measured via test_budget.rs to fit within Soroban network limits.
-pub const MAX_BATCH_TIP_SIZE: u32 = 5;
+/// Default maximum batch tips per batch_tip call.
+/// The admin may lower this value; 20 is the configured upper-bound target.
+pub const MAX_BATCH_TIP_SIZE: u32 = 20;
 
 /// Maximum username length in characters.
 pub const MAX_USERNAME_LENGTH: u32 = 32;
