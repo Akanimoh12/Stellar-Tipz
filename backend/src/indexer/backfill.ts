@@ -1,184 +1,145 @@
-/**
- * #Issue — Backfill with dry-run support
- *
- * Allows operators to see what a backfill would change before writing.
- *
- * Usage:
- *   npx tsx dist/cli/backfill.main.ts --dry-run   # see what would change
- *   npx tsx dist/cli/backfill.main.ts           # actually write changes
- *
- * The dry-run mode runs all projections in a database transaction and rolls
- * back at the end, so nothing is persisted. A summary of rows that would be
- * inserted or updated is printed regardless of mode.
- */
-
-import 'dotenv/config';
-import { prisma } from '../db/prisma.js';
 import { logger } from '../common/utils/logger.js';
+import { config } from '../config/index.js';
+import { getEventsFrom, getLatestLedger } from './sorobanClient.js';
+import { getCursorLedger, setCursorLedger } from './cursor.js';
+import { projectEvent } from './projections.js';
 
-/**
- * Options for the backfill operation.
- */
+/** Cursor topic used by the backfill CLI — distinct from the live indexer's topic so backfill never disturbs live indexing. */
+export const BACKFILL_CURSOR_TOPIC = 'backfill_tip_events';
+
 export interface BackfillOptions {
-  /** If true, runs in a transaction and rolls back (writes nothing). */
+  /** Inclusive first ledger to (re)index. Defaults to the stored backfill cursor + 1. */
+  from?: number;
+  /** Inclusive last ledger to index. Defaults to the current chain head. */
+  to?: number;
+  /** Only report what would change without writing anything. */
+  dryRun?: boolean;
+  /** Force a fresh start from `from`, ignoring any stored backfill cursor. */
+  force?: boolean;
+}
+
+export interface BackfillReport {
+  fromLedger: number;
+  toLedger: number;
+  eventsProjected: number;
+  eventsSkipped: number;
+  eventsFailed: number;
   dryRun: boolean;
+  newCursorLedger: number;
 }
 
-/**
- * Summary of backfill operations.
- */
+/** Events projected per topic, aggregated for the dry-run / summary view. */
 export interface BackfillSummary {
-  /** Number of rows inserted. */
-  inserted: number;
-  /** Number of rows updated. */
-  updated: number;
-  /** Number of rows skipped (no change needed). */
-  skipped: number;
-  /** Total rows processed. */
-  total: number;
+  byTopic: Record<string, number>;
+  failed: Array<{ txHash: string; topic: string; error: string }>;
 }
 
 /**
- * Per-row result of a backfill projection.
- */
-export interface BackfillResult {
-  /** The prisma data to upsert. */
-  data: Record<string, unknown>;
-  /** Whether this row would be inserted or updated. */
-  action: 'insert' | 'update' | 'skip';
-}
-
-/**
- * Runs a backfill operation with optional dry-run mode.
+ * Reindex an explicit ledger range idempotently, without disrupting the live
+ * indexer. Uses its own cursor (`backfill_tip_events`), is resumable across
+ * runs, reports progress, and supports a dry-run that projects nothing.
  *
- * In dry-run mode, all changes are rolled back in a transaction,
- * so nothing is persisted to the database.
- *
- * @param options - Options controlling dry-run mode and verbose output.
- * @returns A summary of the backfill operation.
+ * Because every projection is idempotent (see projections.ts and the unique
+ * EventLog key), re-running a range never double-counts.
  */
-export async function runBackfill(options: BackfillOptions): Promise<BackfillSummary> {
-  const { dryRun } = options;
+export async function runBackfill(options: BackfillOptions = {}): Promise<{
+  report: BackfillReport;
+  summary: BackfillSummary;
+}> {
+  const storedCursor = options.force
+    ? null
+    : await getCursorLedger(BACKFILL_CURSOR_TOPIC);
 
-  const summary: BackfillSummary = {
-    inserted: 0,
-    updated: 0,
-    skipped: 0,
-    total: 0,
-  };
+  const chainHead = await getLatestLedger();
+  const fromLedger =
+    options.from ?? (storedCursor !== null ? storedCursor + 1 : config.indexer.startLedger ?? 1);
+  const toLedger = options.to ?? chainHead;
 
-  // In dry-run mode, wrap all operations in a transaction that rolls back
-  const transactionCallback = async (tx: any): Promise<BackfillSummary> => {
-    // Example: backfill ledger events and upsert tips
-    // This is a placeholder - real implementation would read from a source
-    const events = await tx.event.findMany({
-      // take: 100, // limit for demo
-      // orderBy: { ledger: 'asc' },
-    });
+  if (fromLedger > toLedger) {
+    logger.info(
+      { fromLedger, toLedger, storedCursor },
+      'Backfill range has no work (from > to); finishing',
+    );
+    return {
+      report: { fromLedger, toLedger, eventsProjected: 0, eventsSkipped: 0, eventsFailed: 0, dryRun: !!options.dryRun, newCursorLedger: storedCursor ?? toLedger },
+      summary: { byTopic: {}, failed: [] },
+    };
+  }
+
+  logger.info(
+    { fromLedger, toLedger, chainHead, dryRun: !!options.dryRun, resumingFrom: storedCursor },
+    'Starting backfill',
+  );
+
+  const byTopic: Record<string, number> = {};
+  const failed: Array<{ txHash: string; topic: string; error: string }> = [];
+  let eventsProjected = 0;
+  let eventsSkipped = 0;
+  let eventsFailed = 0;
+  let lastCoveredLedger = fromLedger - 1;
+  let pagingToken: string | undefined;
+
+  // Page forward until we've covered at least `toLedger` (the RPC reports the
+  // chain head it actually returned, which may exceed our requested window).
+  while (lastCoveredLedger < toLedger) {
+    const { events, latestLedger } = await getEventsFrom(fromLedger, pagingToken);
+    lastCoveredLedger = Math.min(Math.max(lastCoveredLedger, latestLedger), toLedger);
 
     for (const event of events) {
-      const result = await upsertTipFromEvent(tx, event);
-      summary.total++;
-
-      switch (result.action) {
-        case 'insert':
-          summary.inserted++;
-          break;
-        case 'update':
-          summary.updated++;
-          break;
-        case 'skip':
-          summary.skipped++;
-          break;
+      if (event.ledger > toLedger) {
+        eventsSkipped++;
+        continue;
       }
+      if (options.dryRun) {
+        byTopic[event.topic] = (byTopic[event.topic] ?? 0) + 1;
+        eventsProjected++;
+        continue;
+      }
+      try {
+        await projectEvent(event);
+        byTopic[event.topic] = (byTopic[event.topic] ?? 0) + 1;
+        eventsProjected++;
+      } catch (err) {
+        eventsFailed++;
+        failed.push({ txHash: event.txHash, topic: event.topic, error: String(err) });
+        logger.error({ err, txHash: event.txHash, topic: event.topic, ledger: event.ledger }, 'Backfill projection failed');
+      }
+      pagingToken = event.pagingToken;
     }
 
-    return summary;
-  };
+    if (events.length === 0) break;
 
-  let runSummary: BackfillSummary;
+    // Progress reporting (roughly every 500 events).
+    if (eventsProjected % 500 < events.length && eventsProjected > 0) {
+      logger.info(
+        { projected: eventsProjected, toLedger, lastCoveredLedger },
+        'Backfill progress...',
+      );
+    }
+  }
 
-  if (dryRun) {
-    // Run in a transaction that will roll back
-    runSummary = await prisma.$transaction(transactionCallback);
-    logger.info('🔍 Dry-run mode: changes will be rolled back; nothing persisted');
-  } else {
-    // Run normally - changes are committed
-    runSummary = await transactionCallback(prisma);
+  // Advance the dedicated backfill cursor so a later run resumes from here.
+  // In dry-run nothing was written and we do not move the cursor.
+  const newCursorLedger = Math.max(fromLedger - 1, lastCoveredLedger);
+  if (!options.dryRun) {
+    await setCursorLedger(BACKFILL_CURSOR_TOPIC, newCursorLedger);
   }
 
   logger.info(
-    `📊 Backfill summary: ${runSummary.inserted} inserted, ${runSummary.updated} updated, ${runSummary.skipped} skipped (${runSummary.total} total)`,
+    { eventsProjected, eventsSkipped, eventsFailed, dryRun: !!options.dryRun, newCursorLedger },
+    'Backfill complete',
   );
 
-  return runSummary;
-}
-
-/**
- * Example projection: derive a Tip from an Event.
- * This is a simplified version - real implementation would depend on your data model.
- */
-async function upsertTipFromEvent(tx: any, event: any): Promise<BackfillResult> {
-  // Example: check if a tip with this txHash already exists
-  const existing = await tx.tip.findFirst({
-    where: { txHash: event.txHash },
-  });
-
-  // Example projection logic - derive data from the event
-  const data: Record<string, unknown> = {
-    txHash: event.txHash,
-    ledger: event.ledger,
-    fromAddress: event.fromAddress,
-    toAddress: event.toAddress,
-    amountStroops: event.amountStroops,
-    tokenCode: event.tokenCode ?? 'XLM',
-    status: event.status ?? 'PENDING',
-    message: event.message,
-    createdAt: event.createdAt ?? new Date(),
+  return {
+    report: {
+      fromLedger,
+      toLedger,
+      eventsProjected,
+      eventsSkipped,
+      eventsFailed,
+      dryRun: !!options.dryRun,
+      newCursorLedger,
+    },
+    summary: { byTopic, failed },
   };
-
-  if (existing) {
-    // Update existing tip
-    await tx.tip.update({
-      where: { id: existing.id },
-      data,
-    });
-    return { data, action: 'update' };
-  } else {
-    // Insert new tip
-    await tx.tip.create({
-      data,
-    });
-    return { data, action: 'insert' };
-  }
-}
-
-/**
- * CLI entry point for the backfill command.
- *
- * @param args - CLI arguments. Supports --dry-run flag.
- */
-export async function main(args: string[]): Promise<void> {
-  // Parse CLI arguments
-  const dryRun = args.includes('--dry-run') || args.includes('-d');
-
-  const options: BackfillOptions = {
-    dryRun,
-  };
-
-  logger.info(
-    `🚀 Backfill starting${dryRun ? ' (dry-run mode)' : ''}`,
-  );
-
-  await runBackfill(options);
-
-  logger.info('✅ Backfill complete');
-}
-
-/**
- * If run directly via `tsx backend/src/cli/backfill.main.ts`,
- * parse process.argv and main().
- */
-if (require.main === module) {
-  main(process.argv.slice(2));
 }

@@ -1,127 +1,103 @@
 /**
- * #Issue — Projection duration metrics and tracing
+ * Per-projection duration metrics and tracing.
  *
- * Allows operators to see which projection is slow when the indexer slows down.
+ * Exposes `indexer_projection_duration_seconds{projection}` through the
+ * shared Prometheus registry, and a `projection:<name>` span for each
+ * timed projection when OpenTelemetry is enabled.
  *
- * Metric: indexer_projection_duration_seconds{projection}
- * Span: tracer.startSpan('projection:<name>')
+ * Usage:
+ *   import { timeProjection } from './projections/index.js';
  *
- * Usage in a projection:
- *   import { timeProjection } from '../indexer/projections';
- *   import { tracer } from '../../tracing';
- *
- *   async function myProjection() {
- *     const end = timeProjection('my_projection');
- *     // ... projection logic ...
- *     end();
+ *   const timer = timeProjection('tip');
+ *   try {
+ *     await project(event);
+ *   } finally {
+ *     timer.end();
  *   }
  */
+import { trace } from '@opentelemetry/api';
+import { createHistogram } from '../../common/observability/prometheus.js';
+import { logger } from '../../common/utils/logger.js';
 
-import { logger } from '../common/utils/logger.js';
+/** Tracer name; uses the provider initialised by the app, else a no-op tracer. */
+const tracer = trace.getTracer('stellar-tipz-indexer');
 
-// Prometheus histogram for projection durations
-// Records time spent in each projection, labeled by projection name
-// In a full implementation, this would use the prometheus client library.
-// For now, we use pino structured logging with duration info.
-export const projectionDurationHistogram = {
-  // Create a histogram record for a projection
-  // Returns an object with an end() method to record the duration
-  createTimer: (projectionName: string) => {
-    const startTime = Date.now();
-    return {
-      name: projectionName,
-      end(): number {
-        const durationMs = Date.now() - startTime;
-        const durationSec = durationMs / 1000;
-        logger.info(
-          {
-            projection: projectionName,
-            duration_ms: durationMs,
-            duration_s: durationSec,
-          },
-          'Projection duration recorded',
-        );
-        return durationSec;
-      },
-    };
-  },
-};
+/** Buckets in seconds, covering sub-millisecond projections up to 10s stalls. */
+const DURATION_BUCKETS = [
+  0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10,
+] as const;
 
 /**
- * Time a projection and record its duration.
- * Returns a function that, when called, records the elapsed time.
- *
- * @param projectionName - Name of the projection (used as the metric label)
- * @returns Object with end() method to record the duration
+ * Histogram of time spent in each projection, labelled by projection name.
+ * Registered once in the shared registry, so it is exported on /metrics.
  */
-export function timeProjection(projectionName: string) {
-  const startTime = Date.now();
+export const projectionDurationHistogram = createHistogram({
+  name: 'indexer_projection_duration_seconds',
+  help: 'Time spent processing an indexer projection, in seconds',
+  labelNames: ['projection'] as const,
+  buckets: DURATION_BUCKETS,
+});
+
+/** A timer returned by {@link timeProjection}. */
+export interface ProjectionTimer {
+  /** Name of the projection being timed. */
+  readonly projection: string;
+  /** Record the elapsed duration. Safe to call from a `finally` block. */
+  end(): number;
+}
+
+/**
+ * Start timing a projection. Call `end()` once the projection finishes;
+ * the elapsed seconds are observed on the histogram under `projection`.
+ *
+ * @param projectionName - Stable label, e.g. the event topic (`tip`, `goal_set`).
+ */
+export function timeProjection(projectionName: string): ProjectionTimer {
+  const startedAt = process.hrtime.bigint();
   return {
+    projection: projectionName,
     end(): number {
-      const durationMs = Date.now() - startTime;
-      const durationSec = durationMs / 1000;
-      logger.info(
-        {
-          projection: projectionName,
-          duration_ms: durationMs,
-          duration_s: durationSec,
-        },
+      const durationSeconds = Number(process.hrtime.bigint() - startedAt) / 1e9;
+      projectionDurationHistogram.observe(
+        { projection: projectionName },
+        durationSeconds,
+      );
+      logger.debug(
+        { projection: projectionName, duration_ms: Math.round(durationSeconds * 1000) },
         'Projection duration recorded',
       );
-      return durationSec;
+      return durationSeconds;
     },
   };
 }
 
+/** A projection timer that also closes an OpenTelemetry span on `end()`. */
+export interface ProjectionSpanTimer extends ProjectionTimer {
+  /** Ends the span (when tracing is active) and records the duration. */
+  end(): number;
+}
+
 /**
- * Example wrapper that adds tracing span support.
- * In a full OpenTelemetry setup, this would start/end a span.
+ * Wrap a projection with a `projection:<name>` span plus the duration metric.
+ * When tracing is disabled this degrades to {@link timeProjection}.
  */
 export class ProjectionTracer {
-  private readonly enabled: boolean;
+  timeWithSpan(projectionName: string): ProjectionSpanTimer {
+    const span = tracer.startSpan(`projection:${projectionName}`);
+    const timer = timeProjection(projectionName);
 
-  constructor() {
-    // In a full OpenTelemetry setup, initialize the tracer here
-    // const tracer = diag.getTracer('stellar-tipz-indexer');
-    this.enabled = false; // Disabled by default until OTel is set up
-  }
-
-  /**
-   * Time a projection with tracing.
-   * Starts a span, and the returned end function will end the span.
-   *
-   * @param projectionName - Name of the projection
-   * @returns Object with end() method that also ends the span
-   */
-  timeWithSpan(projectionName: string) {
-    if (this.enabled) {
-      // In a full OTel setup, would use: const span = tracer.startSpan(`projection:${projectionName}`)
-      const startTime = Date.now();
-      return {
-        end(): void {
-          const durationMs = Date.now() - startTime;
-          logger.info(
-            {
-              projection: projectionName,
-              duration_ms: durationMs,
-            },
-            'Projection with span completed',
-          );
-        },
-      };
-    }
-
-    // Fallback to simple timing if tracing is not enabled
     return {
+      projection: projectionName,
       end(): number {
-        const durationMs = Date.now() - Date.now(); // placeholder
-        return 0;
+        const duration = timer.end();
+        span?.end();
+        return duration;
       },
     };
   }
 }
 
-// Export a singleton instance for convenience
+/** Shared tracer for callers that prefer a singleton. */
 export const projectionTracer = new ProjectionTracer();
 
 export default projectionDurationHistogram;

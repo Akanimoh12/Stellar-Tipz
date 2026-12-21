@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=20.19.0"
+  },
   "description": "Stellar Tipz - Decentralized tipping platform frontend",
   "scripts": {
     "dev": "vite",
@@ -15,10 +18,17 @@
     "test:a11y": "vitest run src/test/accessibility.test.tsx --reporter=verbose",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
+    "coverage:check": "node ../scripts/check-coverage.mjs frontend",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
     "test:e2e:headed": "playwright  test --headed",
+    "test:visual": "playwright test -c playwright.visual.config.ts",
+    "test:visual:update": "playwright test -c playwright.visual.config.ts --update-snapshots",
+    "test:visual:flaky": "playwright test -c playwright.visual.config.ts --repeat-each 3",
+    "test:visual:report": "node scripts/visual-report.mjs test-results/visual/results.json",
     "analyze": "npm run build && node scripts/analyze-bundle.mjs",
+    "budget:routes": "node scripts/check-route-budgets.mjs",
+    "check:bundle-budgets": "npm run build && npm run budget:routes",
     "size": "size-limit",
     "size:why": "size-limit --why",
     "prepare": "husky",
@@ -42,7 +52,7 @@
   },
   "prettier": "@stellar/prettier-config",
   "keywords": [],
-  "license": "Apache-2.0",
+  "license": "MIT",
   "devDependencies": {
     "@chromatic-com/storybook": "^5.2.1",
     "@eslint/js": "^10.0.1",

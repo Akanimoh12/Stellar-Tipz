@@ -1,11 +1,82 @@
-import { test, expect } from "@playwright/test";
-const VIEWPORTS = { desktop: { width: 1280, height: 800 }, mobile: { width: 375, height: 812 } } as const;
-const DYNAMIC_SELECTORS = ["[data-testid='timestamp']", "[data-testid='random-value']", "[data-testid='wallet-address']", ".recharts-wrapper", "time"];
-async function maskDynamic(page: import("@playwright/test").Page) { for (const selector of DYNAMIC_SELECTORS) { const els = page.locator(selector); const count = await els.count(); for (let i = 0; i < count; i++) { await els.nth(i).evaluate((el: HTMLElement) => { el.style.visibility = "hidden"; }); } } }
-async function toggleTheme(page: import("@playwright/test").Page, dark: boolean) { if (dark) { await page.getByRole("button", { name: /switch to dark mode/i }).click().catch(() => {}); await page.getByRole("button", { name: /dark/i }).click().catch(() => {}); } else { await page.getByRole("button", { name: /switch to light mode/i }).click().catch(() => {}); await page.getByRole("button", { name: /light/i }).click().catch(() => {}); } await page.waitForLoadState("networkidle"); }
+import {
+  test,
+  expect,
+  openForScreenshot,
+  screenshotName,
+  DYNAMIC_SELECTOR,
+  THEMES,
+} from "./fixtures";
+
+const KEY_PAGES = [
+  { slug: "home", name: "Home page", path: "/" },
+  { slug: "tipping", name: "Tipping page", path: "/@alice" },
+  { slug: "profile", name: "Profile page", path: "/profile" },
+  { slug: "leaderboard", name: "Leaderboard page", path: "/leaderboard" },
+  { slug: "dashboard", name: "Dashboard page", path: "/dashboard" },
+  { slug: "register", name: "Register page", path: "/register" },
+  { slug: "settings", name: "Settings page", path: "/settings" },
+  { slug: "help", name: "Help page", path: "/help" },
+] as const;
+
+test.describe("Visual regression – Key Pages (Light & Dark Themes)", () => {
+  for (const pageDef of KEY_PAGES) {
+    for (const theme of THEMES) {
+      test(`${pageDef.name} renders correctly in ${theme} theme`, async ({
+        page,
+      }) => {
+        await openForScreenshot(page, pageDef.path, {
+          theme,
+          viewport: "desktop",
+        });
+        await expect(page).toHaveScreenshot(screenshotName(pageDef.slug, theme), {
+          fullPage: true,
+          mask: [page.locator(DYNAMIC_SELECTOR)],
+        });
+      });
+    }
+  }
+});
+
 test.describe("Visual regression – Component Dark Mode", () => {
-  test("Input component renders correctly in light theme", async ({ page }) => { await page.setViewportSize(VIEWPORTS.desktop); await page.goto("/"); await maskDynamic(page); await expect(page).toHaveScreenshot("component-input-light.png", { fullPage: true, maxDiffPixelRatio: 0.02 }); });
-  test("Input component renders correctly in dark theme", async ({ page }) => { await page.setViewportSize(VIEWPORTS.desktop); await page.goto("/"); await toggleTheme(page, true); await maskDynamic(page); await expect(page).toHaveScreenshot("component-input-dark.png", { fullPage: true, maxDiffPixelRatio: 0.02 }); });
-  test("Button component renders correctly in both themes", async ({ page }) => { await page.setViewportSize(VIEWPORTS.desktop); await page.goto("/"); await maskDynamic(page); await expect(page).toHaveScreenshot("component-button-light.png", { fullPage: true, maxDiffPixelRatio: 0.02 }); await toggleTheme(page, true); await maskDynamic(page); await expect(page).toHaveScreenshot("component-button-dark.png", { fullPage: true, maxDiffPixelRatio: 0.02 }); });
-  test("Card component renders correctly in both themes", async ({ page }) => { await page.setViewportSize(VIEWPORTS.desktop); await page.goto("/"); await maskDynamic(page); await expect(page).toHaveScreenshot("component-card-light.png", { fullPage: true, maxDiffPixelRatio: 0.02 }); await toggleTheme(page, true); await maskDynamic(page); await expect(page).toHaveScreenshot("component-card-dark.png", { fullPage: true, maxDiffPixelRatio: 0.02 }); });
+  test("Input component renders correctly in light theme", async ({ page }) => {
+    await openForScreenshot(page, "/", { theme: "light", viewport: "desktop" });
+    await expect(page).toHaveScreenshot("component-input-light.png", {
+      fullPage: true,
+      mask: [page.locator(DYNAMIC_SELECTOR)],
+    });
+  });
+
+  test("Input component renders correctly in dark theme", async ({ page }) => {
+    await openForScreenshot(page, "/", { theme: "dark", viewport: "desktop" });
+    await expect(page).toHaveScreenshot("component-input-dark.png", {
+      fullPage: true,
+      mask: [page.locator(DYNAMIC_SELECTOR)],
+    });
+  });
+
+  test("Button component renders correctly in both themes", async ({ page }) => {
+    await openForScreenshot(page, "/", { theme: "light", viewport: "desktop" });
+    await expect(page).toHaveScreenshot("component-button-light.png", {
+      fullPage: true,
+      mask: [page.locator(DYNAMIC_SELECTOR)],
+    });
+    await openForScreenshot(page, "/", { theme: "dark", viewport: "desktop" });
+    await expect(page).toHaveScreenshot("component-button-dark.png", {
+      fullPage: true,
+      mask: [page.locator(DYNAMIC_SELECTOR)],
+    });
+  });
+
+  test("Card component renders correctly in both themes", async ({ page }) => {
+    await openForScreenshot(page, "/", { theme: "light", viewport: "desktop" });
+    await expect(page).toHaveScreenshot("component-card-light.png", {
+      fullPage: true,
+      mask: [page.locator(DYNAMIC_SELECTOR)],
+    });
+    await openForScreenshot(page, "/", { theme: "dark", viewport: "desktop" });
+    await expect(page).toHaveScreenshot("component-card-dark.png", {
+      fullPage: true,
+      mask: [page.locator(DYNAMIC_SELECTOR)],
+    });
+  });
 });

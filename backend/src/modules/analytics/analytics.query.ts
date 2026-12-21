@@ -1,238 +1,442 @@
-/**
- * #1910 — Time-bucketed earnings with timezone support
- *
- * Earnings charts previously bucketed by UTC, so a creator in UTC-8 saw evening
- * tips land on the following day. This query buckets tips in the creator's own
- * IANA timezone using `date_trunc(... AT TIME ZONE tz)`.
- *
- * `Tip.createdAt` is stored as a `timestamp` (without time zone) holding UTC, so
- * it is first tagged as UTC and then converted to the requested local zone:
- *
- *   date_trunc(bucket, ("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE tz)
- *
- * The timezone is validated against an explicit allowlist before it reaches SQL,
- * and is still passed as a bound parameter (never interpolated).
- */
-
 import { Prisma } from '@prisma/client';
-import { z } from 'zod';
-import { prisma as defaultPrisma } from '../../db/prisma.js';
+import { prisma, prismaRead } from '../../db/prisma.js';
+import { utcTimestamp } from '../../db/sql.js';
+import { logger } from '../../common/utils/logger.js';
+import { NotFoundError } from '../../common/errors/AppError.js';
+import { cachedAnalytics } from './analytics.cache.js';
+import { DAY_MS, bucketLabel, profilesByAddress, resolveRange, uncoveredRanges, utcDayStart } from './analytics.queryHelpers.js';
+import type {
+  ActiveUsersEntry,
+  ActiveUsersResponse,
+  AnalyticsDailyResponse,
+  AnalyticsSummary,
+  CreatorAnalyticsEntry,
+  CreatorAnalyticsResponse,
+  CreatorAnalyticsSummary,
+  CreatorTopTipperEntry,
+  TipVolumeResponse,
+  TopTipperEntry,
+  TopTippersResponse,
+} from './analytics.types.js';
 
 /**
- * IANA timezones accepted by the earnings endpoint. Kept explicit so that only
- * zones known to both the JS runtime and PostgreSQL's tz database are accepted.
+ * Query design (issue #1265, profiled in docs/ANALYTICS_PERFORMANCE.md):
+ * aggregation and time bucketing run in Postgres, so each endpoint transfers
+ * one row per bucket/tipper instead of every matching tip, runs a constant
+ * number of queries (profiles are hydrated in one batch), and orders ties
+ * deterministically. Results are cached (see analytics.cache.ts).
  */
-export const SUPPORTED_TIMEZONES = [
-  'UTC',
-  // Americas
-  'America/Anchorage',
-  'America/Argentina/Buenos_Aires',
-  'America/Bogota',
-  'America/Chicago',
-  'America/Denver',
-  'America/Halifax',
-  'America/Los_Angeles',
-  'America/Mexico_City',
-  'America/New_York',
-  'America/Phoenix',
-  'America/Santiago',
-  'America/Sao_Paulo',
-  'America/St_Johns',
-  'America/Toronto',
-  'America/Vancouver',
-  'Pacific/Honolulu',
-  // Europe
-  'Europe/Amsterdam',
-  'Europe/Athens',
-  'Europe/Berlin',
-  'Europe/Dublin',
-  'Europe/Istanbul',
-  'Europe/Kyiv',
-  'Europe/Lisbon',
-  'Europe/London',
-  'Europe/Madrid',
-  'Europe/Moscow',
-  'Europe/Paris',
-  'Europe/Rome',
-  'Europe/Stockholm',
-  'Europe/Warsaw',
-  'Europe/Zurich',
-  // Africa
-  'Africa/Accra',
-  'Africa/Cairo',
-  'Africa/Casablanca',
-  'Africa/Johannesburg',
-  'Africa/Lagos',
-  'Africa/Nairobi',
-  // Asia
-  'Asia/Bangkok',
-  'Asia/Dhaka',
-  'Asia/Dubai',
-  'Asia/Hong_Kong',
-  'Asia/Jakarta',
-  'Asia/Jerusalem',
-  'Asia/Karachi',
-  'Asia/Kathmandu',
-  'Asia/Kolkata',
-  'Asia/Manila',
-  'Asia/Riyadh',
-  'Asia/Seoul',
-  'Asia/Shanghai',
-  'Asia/Singapore',
-  'Asia/Tehran',
-  'Asia/Tokyo',
-  // Oceania
-  'Australia/Adelaide',
-  'Australia/Brisbane',
-  'Australia/Perth',
-  'Australia/Sydney',
-  'Pacific/Auckland',
-] as const;
 
-export type SupportedTimezone = (typeof SUPPORTED_TIMEZONES)[number];
+/**
+ * Returns paginated daily analytics rows, optionally filtered by date range.
+ */
+export async function getDailyAnalytics(
+  startDate: string | undefined,
+  endDate: string | undefined,
+  limit: number,
+  offset: number,
+): Promise<AnalyticsDailyResponse> {
+  const where: Record<string, unknown> = {};
 
-const TIMEZONE_SET: ReadonlySet<string> = new Set(SUPPORTED_TIMEZONES);
+  if (startDate || endDate) {
+    const dateFilter: Record<string, Date> = {};
+    if (startDate) dateFilter.gte = new Date(startDate);
+    if (endDate) dateFilter.lte = new Date(endDate);
+    where.date = dateFilter;
+  }
 
-export function isSupportedTimezone(tz: string): tz is SupportedTimezone {
-  return TIMEZONE_SET.has(tz);
+  return cachedAnalytics({ kind: 'rollup' }, 'daily', { startDate, endDate, limit, offset }, async () => {
+    const [rows, total] = await Promise.all([
+      prismaRead.analyticsDaily.findMany({
+        where,
+        orderBy: { date: 'desc' },
+        take: limit,
+        skip: offset,
+      }),
+      prismaRead.analyticsDaily.count({ where }),
+    ]);
+
+    return {
+      data: rows.map((row) => ({
+        date: row.date.toISOString().slice(0, 10),
+        totalTips: row.totalTips,
+        totalVolume: row.totalVolume.toString(),
+        newUsers: row.newUsers,
+        activeUsers: row.activeUsers,
+      })),
+      pagination: {
+        limit,
+        offset,
+        total,
+        hasMore: offset + rows.length < total,
+      },
+    };
+  });
 }
 
-export const EARNINGS_BUCKETS = ['hour', 'day', 'week', 'month'] as const;
-export type EarningsBucket = (typeof EARNINGS_BUCKETS)[number];
+/**
+ * Returns an aggregated summary across all daily analytics rows within a date range.
+ */
+export async function getAnalyticsSummary(
+  startDate: string | undefined,
+  endDate: string | undefined,
+): Promise<AnalyticsSummary> {
+  const where: Record<string, unknown> = {};
 
-/** Upper bound on the number of buckets a single request may span. */
-export const MAX_BUCKETS: Record<EarningsBucket, number> = {
-  hour: 24 * 31,
-  day: 366 * 2,
-  week: 52 * 5,
-  month: 12 * 10,
-};
+  if (startDate || endDate) {
+    const dateFilter: Record<string, Date> = {};
+    if (startDate) dateFilter.gte = new Date(startDate);
+    if (endDate) dateFilter.lte = new Date(endDate);
+    where.date = dateFilter;
+  }
 
-const BUCKET_MS: Record<EarningsBucket, number> = {
-  hour: 60 * 60 * 1000,
-  day: 24 * 60 * 60 * 1000,
-  week: 7 * 24 * 60 * 60 * 1000,
-  month: 31 * 24 * 60 * 60 * 1000,
-};
+  return cachedAnalytics({ kind: 'rollup' }, 'summary', { startDate, endDate }, async () => {
+    // One aggregate row instead of loading every day into memory.
+    const { _sum: totals } = await prismaRead.analyticsDaily.aggregate({
+      where,
+      _sum: { totalTips: true, totalVolume: true, newUsers: true, activeUsers: true },
+    });
 
-const DEFAULT_RANGE_DAYS = 30;
+    return {
+      totalTips: totals.totalTips ?? 0,
+      totalVolume: (totals.totalVolume ?? BigInt(0)).toString(),
+      totalNewUsers: totals.newUsers ?? 0,
+      totalActiveUsers: totals.activeUsers ?? 0,
+      period: {
+        start: startDate ?? null,
+        end: endDate ?? null,
+      },
+    };
+  });
+}
 
-export const earningsQuerySchema = z
-  .object({
-    address: z.string().trim().min(1, 'address is required'),
-    tz: z
-      .string()
-      .trim()
-      .default('UTC')
-      .refine(isSupportedTimezone, { message: 'Unsupported timezone' }),
-    bucket: z.enum(EARNINGS_BUCKETS).default('day'),
-    from: z.coerce.date().optional(),
-    to: z.coerce.date().optional(),
-  })
-  .transform((q, ctx) => {
-    const to = q.to ?? new Date();
-    const from = q.from ?? new Date(to.getTime() - DEFAULT_RANGE_DAYS * BUCKET_MS.day);
+/**
+ * Returns tip volume time-series bucketed by granularity (issue #1008).
+ */
+export async function getTipVolume(
+  granularity: string,
+  startDate?: string,
+  endDate?: string,
+): Promise<TipVolumeResponse> {
+  logger.info({ granularity, startDate, endDate }, 'Fetching tip volume time-series');
 
-    if (from.getTime() >= to.getTime()) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['from'], message: '`from` must be before `to`' });
-      return z.NEVER;
+  return cachedAnalytics({ kind: 'platform' }, 'volume', { granularity, startDate, endDate }, async () => {
+    const { start, end } = resolveRange(startDate, endDate);
+    const endExclusive = new Date(end.getTime() + 1);
+    const buckets = new Map<string, { total: bigint; count: number }>();
+    const add = (bucket: string, total: bigint, count: number) => {
+      const entry = buckets.get(bucket) ?? { total: BigInt(0), count: 0 };
+      entry.total += total;
+      entry.count += count;
+      buckets.set(bucket, entry);
+    };
+
+    // Whole UTC days inside the range that closed before today come from the
+    // AnalyticsDaily rollup — but only rows the rollup job rewrote after the
+    // day ended (same-day rows hold partial live increments).
+    const firstWholeDay = new Date(utcDayStart(new Date(start.getTime() + DAY_MS - 1)));
+    const wholeDaysEnd = new Date(Math.min(utcDayStart(endExclusive).getTime(), utcDayStart(new Date()).getTime()));
+    const covered = new Set<number>();
+    if (firstWholeDay < wholeDaysEnd) {
+      const rolled = await prismaRead.$queryRaw<Array<{ day: Date; bucket: string; total: bigint; count: number }>>`
+        SELECT "date" AS "day", ${bucketLabel(granularity, Prisma.sql`"date"::timestamp`)} AS "bucket",
+               "totalVolume" AS "total", "totalTips" AS "count"
+        FROM "AnalyticsDaily"
+        WHERE "date" >= ${firstWholeDay.toISOString().slice(0, 10)}::date
+          AND "date" < ${wholeDaysEnd.toISOString().slice(0, 10)}::date
+          AND "updatedAt" >= "date" + interval '1 day'
+      `;
+      for (const row of rolled) {
+        covered.add(utcDayStart(row.day).getTime());
+        add(row.bucket, row.total, row.count);
+      }
     }
 
-    const span = Math.ceil((to.getTime() - from.getTime()) / BUCKET_MS[q.bucket]);
-    if (span > MAX_BUCKETS[q.bucket]) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['from'],
-        message: `Range too large for bucket "${q.bucket}" (max ${MAX_BUCKETS[q.bucket]} buckets)`,
-      });
-      return z.NEVER;
+    // Everything else (partial edge days, today, days without a finished
+    // rollup) is aggregated from the raw tips — a small slice of the range.
+    const ranges = uncoveredRanges(start, endExclusive, covered);
+    if (ranges.length > 0) {
+      const inRanges = Prisma.join(
+        ranges.map(([from, to]) => Prisma.sql`("createdAt" >= ${utcTimestamp(from)} AND "createdAt" < ${utcTimestamp(to)})`),
+        ' OR ',
+      );
+      const raw = await prismaRead.$queryRaw<Array<{ bucket: string; total: bigint; count: number }>>`
+        SELECT ${bucketLabel(granularity)} AS "bucket", SUM("amountStroops")::bigint AS "total", COUNT(*)::int AS "count"
+        FROM "Tip"
+        WHERE "status" = 'CONFIRMED' AND (${inRanges})
+        GROUP BY 1
+      `;
+      for (const row of raw) add(row.bucket, row.total, row.count);
     }
 
     return {
-      address: q.address,
-      tz: q.tz as SupportedTimezone,
-      bucket: q.bucket,
-      from,
-      to,
+      entries: [...buckets.entries()]
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([date, bucket]) => ({ date, totalTips: bucket.total.toString(), count: bucket.count })),
+      granularity,
+      startDate: start.toISOString(),
+      endDate: end.toISOString(),
     };
   });
-
-export type EarningsQuery = z.output<typeof earningsQuerySchema>;
-
-export interface EarningsBucketRow {
-  /** Bucket start as local wall-clock time in `tz`, e.g. `2026-03-08T00:00:00`. */
-  bucket: string;
-  /** Bucket start as an absolute UTC instant. */
-  bucketStartUtc: string;
-  /** Sum of confirmed tip amounts in the bucket, in stroops (string to keep bigint precision). */
-  totalStroops: string;
-  tipCount: number;
-}
-
-export interface EarningsSeries {
-  address: string;
-  tz: SupportedTimezone;
-  bucket: EarningsBucket;
-  from: string;
-  to: string;
-  buckets: EarningsBucketRow[];
-}
-
-interface RawRow {
-  bucket_local: string;
-  bucket_start_utc: Date;
-  total_stroops: string | null;
-  tip_count: number;
-}
-
-type RawQueryClient = Pick<typeof defaultPrisma, '$queryRaw'>;
-
-/** Builds the bucketing SQL. Exported for tests. */
-export function buildEarningsSql(q: EarningsQuery): Prisma.Sql {
-  const localBucket = Prisma.sql`date_trunc(${q.bucket}, ("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE ${q.tz})`;
-
-  return Prisma.sql`
-    SELECT
-      to_char(${localBucket}, 'YYYY-MM-DD"T"HH24:MI:SS') AS bucket_local,
-      (${localBucket}) AT TIME ZONE ${q.tz}              AS bucket_start_utc,
-      SUM("amountStroops")::text                          AS total_stroops,
-      COUNT(*)::int                                       AS tip_count
-    FROM "Tip"
-    WHERE "toAddress" = ${q.address}
-      AND "status" = 'CONFIRMED'
-      AND "createdAt" >= ${q.from}
-      AND "createdAt" <  ${q.to}
-    GROUP BY 1, 2
-    ORDER BY 2 ASC
-  `;
 }
 
 /**
- * Returns confirmed earnings for a creator bucketed by hour/day/week/month in
- * the creator's timezone. Only non-empty buckets are returned.
+ * Returns top tippers ranked by total stroops sent (issue #1009).
  */
-export async function getEarningsSeries(
-  q: EarningsQuery,
-  client: RawQueryClient = defaultPrisma,
-): Promise<EarningsSeries> {
-  if (!isSupportedTimezone(q.tz)) {
-    // Defence in depth: never let an unvalidated zone reach the database.
-    throw new Error(`Unsupported timezone: ${q.tz}`);
+export async function getTopTippers(
+  page: number,
+  limit: number,
+): Promise<TopTippersResponse> {
+  logger.info({ page, limit }, 'Fetching top tippers');
+
+  return cachedAnalytics({ kind: 'platform' }, 'top-tippers', { page, limit }, async () => {
+    const skip = (page - 1) * limit;
+
+    // Read one indexed page of the precomputed ranking (see refreshTipperRollup).
+    const [{ ranked }] = await prismaRead.$queryRaw<Array<{ ranked: number | null }>>`
+      SELECT MAX("rank") AS "ranked" FROM "TipperRollup"
+    `;
+    let rows: Array<{ fromAddress: string; total: bigint; count: number }>;
+    let total: number;
+    if (ranked !== null) {
+      total = ranked;
+      rows = await prismaRead.$queryRaw`
+        SELECT "fromAddress", "totalStroops" AS "total", "tipCount" AS "count"
+        FROM "TipperRollup"
+        WHERE "rank" > ${skip}
+        ORDER BY "rank" ASC
+        LIMIT ${limit}
+      `;
+    } else {
+      // The rollup has not been built yet: aggregate live, same order.
+      const [page, [counted]] = await Promise.all([
+        prismaRead.$queryRaw<Array<{ fromAddress: string; total: bigint; count: number }>>`
+          SELECT "fromAddress", SUM("amountStroops")::bigint AS "total", COUNT(*)::int AS "count"
+          FROM "Tip"
+          GROUP BY "fromAddress"
+          ORDER BY "total" DESC, "fromAddress" COLLATE "C" ASC
+          LIMIT ${limit} OFFSET ${skip}
+        `,
+        // A hashed GROUP BY avoids COUNT(DISTINCT)'s sort of every row.
+        prismaRead.$queryRaw<Array<{ total: bigint }>>`
+          SELECT COUNT(*) AS "total" FROM (SELECT 1 FROM "Tip" GROUP BY "fromAddress") AS "tippers"
+        `,
+      ]);
+      rows = page;
+      total = Number(counted?.total ?? 0);
+    }
+    const profiles = await profilesByAddress(rows.map((row) => row.fromAddress));
+
+    const entries: TopTipperEntry[] = rows.map((row) => {
+      const user = profiles.get(row.fromAddress);
+      return {
+        userId: user?.id ?? '',
+        stellarAddress: row.fromAddress,
+        username: user?.username ?? null,
+        displayName: user?.displayName ?? null,
+        totalTipsStroops: row.total.toString(),
+        tipCount: row.count,
+      };
+    });
+
+    return { entries, total, page, limit };
+  });
+}
+
+/**
+ * Returns active users time-series bucketed by granularity (issue #1010).
+ */
+export async function getActiveUsers(
+  granularity: string,
+  startDate?: string,
+  endDate?: string,
+): Promise<ActiveUsersResponse> {
+  logger.info({ granularity, startDate, endDate }, 'Fetching active users time-series');
+
+  return cachedAnalytics({ kind: 'rollup' }, 'active-users', { granularity, startDate, endDate }, () =>
+    computeActiveUsers(granularity, startDate, endDate),
+  );
+}
+
+async function computeActiveUsers(
+  granularity: string,
+  startDate?: string,
+  endDate?: string,
+): Promise<ActiveUsersResponse> {
+  const { start, end } = resolveRange(startDate, endDate);
+
+  // At most one row per day from the rollup table, so bucketing here is cheap.
+  const rows = await prismaRead.analyticsDaily.findMany({
+    where: { date: { gte: start, lte: end } },
+    orderBy: { date: 'asc' },
+  });
+
+  const buckets = new Map<string, number>();
+
+  for (const row of rows) {
+    let key: string;
+    const d = new Date(row.date);
+
+    switch (granularity) {
+      case 'week': {
+        const startOfWeek = new Date(d);
+        startOfWeek.setDate(d.getDate() - d.getDay());
+        key = startOfWeek.toISOString().slice(0, 10);
+        break;
+      }
+      case 'month':
+        key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        break;
+      default:
+        key = d.toISOString().slice(0, 10);
+        break;
+    }
+
+    buckets.set(key, (buckets.get(key) ?? 0) + row.activeUsers);
   }
 
-  const rows = await client.$queryRaw<RawRow[]>(buildEarningsSql(q));
+  const entries: ActiveUsersEntry[] = Array.from(buckets.entries()).map(([date, activeUsers]) => ({
+    date,
+    activeUsers,
+  }));
 
   return {
-    address: q.address,
-    tz: q.tz,
-    bucket: q.bucket,
-    from: q.from.toISOString(),
-    to: q.to.toISOString(),
-    buckets: rows.map((r) => ({
-      bucket: r.bucket_local,
-      bucketStartUtc: new Date(r.bucket_start_utc).toISOString(),
-      totalStroops: r.total_stroops ?? '0',
-      tipCount: Number(r.tip_count),
-    })),
+    entries,
+    granularity,
+    startDate: start.toISOString(),
+    endDate: end.toISOString(),
+  };
+}
+
+/**
+ * Returns analytics for a specific creator identified by username.
+ * Includes summary stats, time-series data, and top tippers.
+ */
+export async function getCreatorAnalytics(
+  username: string,
+  startDate: string | undefined,
+  endDate: string | undefined,
+  granularity: string,
+): Promise<CreatorAnalyticsResponse> {
+  logger.info({ username, startDate, endDate, granularity }, 'Fetching creator analytics');
+
+  const user = await prismaRead.user.findUnique({
+    where: { username },
+    select: { id: true, stellarAddress: true, username: true, displayName: true },
+  });
+
+  if (!user) {
+    throw new NotFoundError('Creator not found');
+  }
+
+  return cachedAnalytics(
+    { kind: 'creator', address: user.stellarAddress },
+    'creator',
+    { startDate, endDate, granularity },
+    () => computeCreatorAnalytics(user.stellarAddress, startDate, endDate, granularity),
+  );
+}
+
+async function computeCreatorAnalytics(
+  address: string,
+  startDate: string | undefined,
+  endDate: string | undefined,
+  granularity: string,
+): Promise<CreatorAnalyticsResponse> {
+  const { start, end } = resolveRange(startDate, endDate);
+  const received = Prisma.sql`
+    "toAddress" = ${address} AND "status" = 'CONFIRMED'
+    AND "createdAt" >= ${utcTimestamp(start)} AND "createdAt" <= ${utcTimestamp(end)}
+  `;
+
+  const [[totals], series, tippers] = await Promise.all([
+    prismaRead.$queryRaw<
+      Array<{
+        count: number;
+        volume: bigint;
+        tippers: number;
+        repeatTippers: number | null;
+        recentTippers: number | null;
+        first: Date | null;
+        last: Date | null;
+      }>
+    >`
+      SELECT COUNT(*)::int AS "count", COALESCE(SUM("amountStroops"), 0)::bigint AS "volume",
+             COUNT(DISTINCT "fromAddress" COLLATE "C")::int AS "tippers",
+             MIN("createdAt") AS "first", MAX("createdAt") AS "last",
+             (SELECT COUNT(*)::int FROM (
+                SELECT "fromAddress" FROM "Tip"
+                WHERE "toAddress" = ${address} AND "status" = 'CONFIRMED'
+                  AND "createdAt" >= CURRENT_TIMESTAMP - interval '30 days'
+                  AND "createdAt" <= CURRENT_TIMESTAMP
+                GROUP BY "fromAddress" HAVING COUNT(*) >= 2
+              ) AS "repeat_tippers") AS "repeatTippers",
+             (SELECT COUNT(DISTINCT "fromAddress" COLLATE "C")::int FROM "Tip"
+              WHERE "toAddress" = ${address} AND "status" = 'CONFIRMED'
+                AND "createdAt" >= CURRENT_TIMESTAMP - interval '30 days'
+                AND "createdAt" <= CURRENT_TIMESTAMP) AS "recentTippers"
+      FROM "Tip" WHERE ${received}
+    `,
+    prisma.$queryRaw<Array<{ bucket: string; count: number; volume: bigint; tippers: number }>>`
+      SELECT ${bucketLabel(granularity)} AS "bucket", COUNT(*)::int AS "count",
+             SUM("amountStroops")::bigint AS "volume", COUNT(DISTINCT "fromAddress" COLLATE "C")::int AS "tippers"
+      FROM "Tip" WHERE ${received}
+      GROUP BY 1
+      ORDER BY 1 ASC
+    `,
+    prismaRead.$queryRaw<Array<{ fromAddress: string; total: bigint; count: number }>>`
+      SELECT "fromAddress", SUM("amountStroops")::bigint AS "total", COUNT(*)::int AS "count"
+      FROM "Tip" WHERE ${received}
+      GROUP BY "fromAddress"
+      ORDER BY "total" DESC, "fromAddress" COLLATE "C" ASC
+      LIMIT 10
+    `,
+  ]);
+  const profiles = await profilesByAddress(tippers.map((row) => row.fromAddress));
+
+  const totalTipsReceived = totals?.count ?? 0;
+  const totalVolumeReceived = totals?.volume ?? BigInt(0);
+  const repeatTippers = totals?.repeatTippers ?? 0;
+  const recentTippers = totals?.recentTippers ?? 0;
+
+  const summary: CreatorAnalyticsSummary = {
+    totalTipsReceived,
+    totalVolumeReceived: totalVolumeReceived.toString(),
+    uniqueTippers: totals?.tippers ?? 0,
+    averageTipSize:
+      totalTipsReceived > 0 ? (totalVolumeReceived / BigInt(totalTipsReceived)).toString() : '0',
+    firstTipDate: totals?.first ? totals.first.toISOString().slice(0, 10) : null,
+    lastTipDate: totals?.last ? totals.last.toISOString().slice(0, 10) : null,
+    repeatTipperRate: recentTippers > 0 ? Number((repeatTippers / recentTippers).toFixed(4)) : 0,
+  };
+
+  const timeSeries: CreatorAnalyticsEntry[] = series.map((row) => ({
+    date: row.bucket,
+    totalTips: row.count,
+    totalVolume: row.volume.toString(),
+    uniqueTippers: row.tippers,
+  }));
+
+  const topTippers: CreatorTopTipperEntry[] = tippers.map((row) => {
+    const tipper = profiles.get(row.fromAddress);
+    return {
+      userId: tipper?.id ?? '',
+      stellarAddress: row.fromAddress,
+      username: tipper?.username ?? null,
+      displayName: tipper?.displayName ?? null,
+      totalTipsStroops: row.total.toString(),
+      tipCount: row.count,
+    };
+  });
+
+  return {
+    summary,
+    timeSeries,
+    topTippers,
+    granularity,
+    period: {
+      start: startDate ?? null,
+      end: endDate ?? null,
+    },
   };
 }

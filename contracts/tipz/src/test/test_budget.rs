@@ -28,7 +28,7 @@
 use soroban_sdk::{testutils::Address as _, token, Address, Env, Map, String, Symbol};
 
 use crate::leaderboard::MAX_LEADERBOARD_SIZE;
-use crate::storage::DataKey;
+use crate::storage::{DataKey, ExtendedDataKey};
 use crate::types::{Profile, VerificationStatus, VerificationType};
 use crate::TipzContract;
 use crate::TipzContractClient;
@@ -47,6 +47,9 @@ const MEM_SEND_TIP_MAX_MSG: u64 = 12_000_000;
 const MEM_SEND_TIP_FULL_BOARD: u64 = 15_000_000;
 const MEM_WITHDRAW: u64 = 10_000_000;
 const MEM_GET_LEADERBOARD_FULL: u64 = 8_000_000;
+
+const CPU_BATCH_TIP_MAX: u64 = 50_000_000;
+const MEM_BATCH_TIP_MAX: u64 = 15_000_000;
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -111,6 +114,7 @@ fn insert_profile(env: &Env, contract_id: &Address, address: &Address, username:
         balance: 0,
         registered_at: now,
         updated_at: now,
+        last_active_at: now,
         verification: VerificationStatus {
             is_verified: false,
             verification_type: VerificationType::Unverified,
@@ -165,6 +169,7 @@ fn fill_leaderboard(env: &Env, contract_id: &Address) -> soroban_sdk::Vec<Addres
                 balance: total,
                 registered_at: now,
                 updated_at: now,
+                last_active_at: now,
                 verification: VerificationStatus {
                     is_verified: false,
                     verification_type: VerificationType::Unverified,
@@ -176,7 +181,7 @@ fn fill_leaderboard(env: &Env, contract_id: &Address) -> soroban_sdk::Vec<Addres
                 domain_verified_at: None,
         custom_min_tip: None,
             };
-            crate::leaderboard::update_leaderboard(env, &profile);
+            crate::leaderboard::update_leaderboard(env, &profile, crate::types::LeaderboardPeriod::AllTime, profile.total_tips_received);
             i += 1;
         }
     });
@@ -252,7 +257,7 @@ fn test_send_tip_budget_short_message() {
 
     env.budget().reset_unlimited();
 
-    client.send_tip(&tipper, &creator, &amount, &message, &false, &false);
+    client.send_tip(&tipper, &creator, &amount, &message, &false, &false, &None, &None);
 
     let cpu = env.budget().cpu_instruction_cost();
     let mem = env.budget().memory_bytes_cost();
@@ -292,7 +297,7 @@ fn test_send_tip_budget_max_message() {
 
     env.budget().reset_unlimited();
 
-    client.send_tip(&tipper, &creator, &amount, &max_msg, &false, &false);
+    client.send_tip(&tipper, &creator, &amount, &max_msg, &false, &false, &None, &None);
 
     let cpu = env.budget().cpu_instruction_cost();
     let mem = env.budget().memory_bytes_cost();
@@ -328,7 +333,7 @@ fn test_send_tip_budget_full_leaderboard_rebalance() {
     fill_leaderboard(&env, &contract_id);
 
     assert_eq!(
-        client.get_leaderboard_size(),
+        client.get_leaderboard_size(&crate::types::LeaderboardPeriod::AllTime),
         MAX_LEADERBOARD_SIZE,
         "leaderboard must be full before measuring rebalance cost"
     );
@@ -345,7 +350,7 @@ fn test_send_tip_budget_full_leaderboard_rebalance() {
 
     env.budget().reset_unlimited();
 
-    client.send_tip(&tipper, &top_creator, &amount, &message, &false, &false);
+    client.send_tip(&tipper, &top_creator, &amount, &message, &false, &false, &None, &None);
 
     let cpu = env.budget().cpu_instruction_cost();
     let mem = env.budget().memory_bytes_cost();
@@ -383,7 +388,7 @@ fn test_withdraw_tips_budget() {
         &tip_amount,
         &String::from_str(&env, ""),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     // Withdraw less than the full balance (fee is 2 %, so withdraw 5 XLM).
@@ -417,14 +422,14 @@ fn test_get_leaderboard_budget_full() {
     fill_leaderboard(&env, &contract_id);
 
     assert_eq!(
-        client.get_leaderboard_size(),
+        client.get_leaderboard_size(&crate::types::LeaderboardPeriod::AllTime),
         MAX_LEADERBOARD_SIZE,
         "leaderboard must be full before measuring read cost"
     );
 
     env.budget().reset_unlimited();
 
-    let board = client.get_leaderboard(&50);
+    let board = client.get_leaderboard(&crate::types::LeaderboardPeriod::AllTime, &50);
 
     let cpu = env.budget().cpu_instruction_cost();
     let mem = env.budget().memory_bytes_cost();
@@ -474,7 +479,7 @@ fn test_send_tip_message_length_overhead() {
         &amount,
         &String::from_str(&env_empty, ""),
         &false,
-        &false,
+        &false, &None, &None,
     );
     let cpu_empty = env_empty.budget().cpu_instruction_cost();
 
@@ -487,7 +492,7 @@ fn test_send_tip_message_length_overhead() {
          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
     );
     env_full.budget().reset_unlimited();
-    client_full.send_tip(&tipper_full, &creator_full, &amount, &max_msg, &false, &false);
+    client_full.send_tip(&tipper_full, &creator_full, &amount, &max_msg, &false, &false, &None, &None);
     let cpu_full = env_full.budget().cpu_instruction_cost();
 
     let overhead = cpu_full.saturating_sub(cpu_empty);
@@ -503,5 +508,47 @@ fn test_send_tip_message_length_overhead() {
     assert!(
         overhead <= MSG_CPU_OVERHEAD_MAX,
         "message-length CPU overhead {overhead} exceeds max {MSG_CPU_OVERHEAD_MAX}"
+    );
+}
+
+
+/// CPU and memory cost of `batch_tip` with max 5 recipients.
+///
+/// Worst-case batch: 5 recipients, each with full leaderboard (50 entries),
+/// all tips counted toward leaderboard (no concentration cap applied yet).
+#[test]
+fn test_batch_tip_max_recipients_budget() {
+    let (env, client, contract_id, tipper, _, _) = setup();
+
+    // Pre-fill the leaderboard to capacity once
+    let leaderboard_creators = fill_leaderboard(&env, &contract_id);
+
+    // Register 5 new creators
+    let mut recipients = soroban_sdk::Vec::new(&env);
+    for i in 0..5 {
+        let new_creator = Address::generate(&env);
+        insert_profile(&env, &contract_id, &new_creator, &format!("creator{}", i));
+        recipients.push_back((new_creator, 10_000_000));
+    }
+
+    let message = String::from_str(&env, "batch tip");
+
+    env.budget().reset_unlimited();
+
+    let count = client.batch_tip(&tipper, &recipients, &message).unwrap();
+
+    let cpu = env.budget().cpu_instruction_cost();
+    let mem = env.budget().memory_bytes_cost();
+
+    soroban_sdk::log!(&env, "batch_tip (5 recipients): CPU={}, MEM={}", cpu, mem);
+
+    assert_eq!(count, 5);
+    assert!(
+        cpu <= CPU_BATCH_TIP_MAX,
+        "batch_tip CPU {cpu} exceeds threshold {CPU_BATCH_TIP_MAX}"
+    );
+    assert!(
+        mem <= MEM_BATCH_TIP_MAX,
+        "batch_tip MEM {mem} exceeds threshold {MEM_BATCH_TIP_MAX}"
     );
 }

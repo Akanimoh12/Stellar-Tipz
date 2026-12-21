@@ -2,7 +2,7 @@
 
 #![cfg(test)]
 
-use soroban_sdk::{testutils::Address as _, token, Address, Env, String, Vec};
+use soroban_sdk::{testutils::{Address as _, Ledger as _}, token, Address, Env, String, Vec};
 
 use crate::TipzContract;
 use crate::TipzContractClient;
@@ -94,21 +94,21 @@ fn test_multi_user_tipping_round_robin() {
     for i in 0..5 {
         let tipper = users.get(i).unwrap();
         let receiver = users.get((i + 1) % 5).unwrap();
-        client.send_tip(&tipper, &receiver, &tip_amount, &message, &false, &false);
+        client.send_tip(&tipper, &receiver, &tip_amount, &message, &false, &false, &None, &None);
     }
 
     // 3. Verify balances: Each user should have exactly 50 XLM in contract balance
     for i in 0..5 {
         let user = users.get(i).unwrap();
         let profile = client.get_profile(&user);
-        assert_eq!(profile.balance, tip_amount);
+        assert_eq!(profile.profile.balance, tip_amount);
     }
 
     // 4. Verify leaderboard
-    let leaderboard = client.get_leaderboard(&10);
+    let leaderboard = client.get_leaderboard(&crate::types::LeaderboardPeriod::AllTime, &10);
     assert_eq!(leaderboard.len(), 5);
     for entry in leaderboard.iter() {
-        assert_eq!(entry.total_tips_received, tip_amount);
+        assert_eq!(entry.amount, tip_amount);
     }
 }
 
@@ -128,17 +128,17 @@ fn test_withdrawal_drains_entire_balance() {
         &tip_amount,
         &String::from_str(&env, "Tip"),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     let profile_before = client.get_profile(&creator);
-    assert_eq!(profile_before.balance, tip_amount);
+    assert_eq!(profile_before.profile.balance, tip_amount);
 
     // Withdraw full balance
     client.withdraw_tips(&creator, &tip_amount);
 
     let profile_after = client.get_profile(&creator);
-    assert_eq!(profile_after.balance, 0);
+    assert_eq!(profile_after.profile.balance, 0);
 
     // Verify fee collector received 2% (200 bps)
     let fee_collector_balance = token_client.balance(&fee_collector);
@@ -157,13 +157,19 @@ fn test_rapid_tips_same_creator() {
     let tip_amount: i128 = 50_000_000; // 5 XLM
     let message = String::from_str(&env, "Rapid tip!");
 
-    for _ in 0..100 {
-        env.budget().reset_default();
-        client.send_tip(&tipper, &creator, &tip_amount, &message, &false, &false);
+    // Rate limit is max_ops=50 per window (3600s). Send in batches of 50,
+    // advancing the timestamp past the window between batches.
+    let window_secs = 3600_u64;
+    for batch in 0..2 {
+        env.ledger().set_timestamp(env.ledger().timestamp() + batch * window_secs);
+        for _ in 0..50 {
+            env.budget().reset_default();
+            client.send_tip(&tipper, &creator, &tip_amount, &message, &false, &false, &None, &None);
+        }
     }
 
     let profile = client.get_profile(&creator);
-    assert_eq!(profile.balance, tip_amount * 100);
+    assert_eq!(profile.profile.balance, tip_amount * 100);
 }
 
 #[test]
@@ -179,20 +185,20 @@ fn test_leaderboard_overtake() {
     let message = String::from_str(&env, "Tip!");
 
     // Alice gets 100 XLM
-    client.send_tip(&tipper, &alice, &1_000_000_000, &message, &false, &false);
+    client.send_tip(&tipper, &alice, &1_000_000_000, &message, &false, &false, &None, &None);
     // Bob gets 50 XLM
-    client.send_tip(&tipper, &bob, &500_000_000, &message, &false, &false);
+    client.send_tip(&tipper, &bob, &500_000_000, &message, &false, &false, &None, &None);
 
     // Verify Alice is #1
-    let leaderboard = client.get_leaderboard(&2);
+    let leaderboard = client.get_leaderboard(&crate::types::LeaderboardPeriod::AllTime, &2);
     assert_eq!(leaderboard.get(0).unwrap().address, alice);
     assert_eq!(leaderboard.get(1).unwrap().address, bob);
 
     // Bob gets 100 XLM more (total 150 XLM)
-    client.send_tip(&tipper, &bob, &1_000_000_000, &message, &false, &false);
+    client.send_tip(&tipper, &bob, &1_000_000_000, &message, &false, &false, &None, &None);
 
     // Verify Bob is #1
-    let leaderboard_after = client.get_leaderboard(&2);
+    let leaderboard_after = client.get_leaderboard(&crate::types::LeaderboardPeriod::AllTime, &2);
     assert_eq!(leaderboard_after.get(0).unwrap().address, bob);
     assert_eq!(leaderboard_after.get(1).unwrap().address, alice);
 }
@@ -217,7 +223,7 @@ fn test_full_lifecycle() {
         &1_000_000_000,
         &String::from_str(&env, "A"),
         &false,
-        &false,
+        &false, &None, &None,
     );
     client.send_tip(
         &tipper,
@@ -225,7 +231,7 @@ fn test_full_lifecycle() {
         &2_000_000_000,
         &String::from_str(&env, "B"),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     // 3. Update profiles
@@ -266,8 +272,8 @@ fn test_admin_rotation() {
     assert!(res.is_err());
 
     // New admin can act
-    client.set_fee(&new_admin, &300);
-    assert_eq!(client.get_stats().fee_bps, 300);
+    client.set_fee(&new_admin, &100);
+    assert_eq!(client.get_stats().fee_bps, 100);
 }
 
 #[test]
@@ -286,12 +292,16 @@ fn test_fee_change_mid_tip() {
         &tip_amount,
         &String::from_str(&env, "Tip"),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     // Fee is 200 bps (2%)
-    // Change fee to 500 bps (5%)
-    client.set_fee(&admin, &500);
+    // Change fee to 500 bps (5%) using the new timelock flow.
+    env.ledger().set_sequence_number(env.ledger().sequence() + 100);
+    client.propose_fee_change(&admin, &500);
+    let pending = client.get_pending_fee_change().unwrap();
+    env.ledger().set_sequence_number(pending.effective_ledger);
+    client.apply_fee_change(&admin);
 
     let fee_collector_balance_before = token_client.balance(&fee_collector);
 

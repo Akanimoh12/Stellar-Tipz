@@ -18,10 +18,13 @@
 
 #![cfg(test)]
 
+extern crate alloc;
+use alloc::format;
+
 use soroban_sdk::{testutils::Address as _, token, Address, Env, Map, String, Symbol};
 
 use crate::leaderboard::MAX_LEADERBOARD_SIZE;
-use crate::storage::DataKey;
+use crate::storage::{DataKey, ExtendedDataKey};
 use crate::types::{Profile, VerificationStatus, VerificationType};
 use crate::TipzContract;
 use crate::TipzContractClient;
@@ -89,6 +92,7 @@ fn insert_profile(env: &Env, contract_id: &Address, address: &Address, username:
         balance: 0,
         registered_at: now,
         updated_at: now,
+        last_active_at: now,
         verification: VerificationStatus {
             is_verified: false,
             verification_type: VerificationType::Unverified,
@@ -122,7 +126,7 @@ fn test_leaderboard_initial_empty() {
 
     let stranger = Address::generate(&env);
     env.as_contract(&contract_id, || {
-        assert!(!crate::leaderboard::is_on_leaderboard(&env, &stranger));
+        assert!(!crate::leaderboard::is_on_leaderboard(&env, crate::types::LeaderboardPeriod::AllTime, &stranger));
     });
 }
 
@@ -142,19 +146,19 @@ fn test_leaderboard_single_creator() {
         &amount,
         &String::from_str(&env, ""),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
-    let board = client.get_leaderboard(&50);
+    let board = client.get_leaderboard(&crate::types::LeaderboardPeriod::AllTime, &50);
     assert_eq!(board.len(), 1);
     assert_eq!(board.get(0).unwrap().address, creator);
-    assert_eq!(board.get(0).unwrap().total_tips_received, amount);
+    assert_eq!(board.get(0).unwrap().amount, amount);
     assert_eq!(
         board.get(0).unwrap().username,
         String::from_str(&env, "alice")
     );
     env.as_contract(&contract_id, || {
-        assert!(crate::leaderboard::is_on_leaderboard(&env, &creator));
+        assert!(crate::leaderboard::is_on_leaderboard(&env, crate::types::LeaderboardPeriod::AllTime, &creator));
     });
 }
 
@@ -173,11 +177,11 @@ fn test_leaderboard_ordering() {
 
     let msg = String::from_str(&env, "");
     // alice: 3 XLM, carol: 5 XLM, bob: 1 XLM  →  expected order: carol, alice, bob
-    client.send_tip(&tipper, &alice, &30_000_000, &msg, &false, &false);
-    client.send_tip(&tipper, &carol, &50_000_000, &msg, &false, &false);
-    client.send_tip(&tipper, &bob, &10_000_000, &msg, &false, &false);
+    client.send_tip(&tipper, &alice, &30_000_000, &msg, &false, &false, &None, &None);
+    client.send_tip(&tipper, &carol, &50_000_000, &msg, &false, &false, &None, &None);
+    client.send_tip(&tipper, &bob, &10_000_000, &msg, &false, &false, &None, &None);
 
-    let board = client.get_leaderboard(&50);
+    let board = client.get_leaderboard(&crate::types::LeaderboardPeriod::AllTime, &50);
     assert_eq!(board.len(), 3);
     assert_eq!(
         board.get(0).unwrap().address,
@@ -192,11 +196,11 @@ fn test_leaderboard_ordering() {
     assert_eq!(board.get(2).unwrap().address, bob, "bob should be rank 3");
 
     // Verify the descending order invariant holds across the full list.
-    assert!(board.get(0).unwrap().total_tips_received >= board.get(1).unwrap().total_tips_received);
-    assert!(board.get(1).unwrap().total_tips_received >= board.get(2).unwrap().total_tips_received);
+    assert!(board.get(0).unwrap().amount >= board.get(1).unwrap().amount);
+    assert!(board.get(1).unwrap().amount >= board.get(2).unwrap().amount);
 }
 
-/// When 51 creators have received tips only the top 50 must be retained; the
+/// When N+10 creators have received tips only the top N must be retained; the
 /// lowest-earning creator must be pruned.
 ///
 /// This test calls `leaderboard::update_leaderboard` directly inside the
@@ -208,27 +212,22 @@ fn test_leaderboard_max_size() {
     let client = TipzContractClient::new(&env, &contract_id);
     let now = env.ledger().timestamp();
 
-    // Generate 51 addresses outside the contract context so they can be
-    // referenced both inside the closure and in the assertions below.
     let mut addresses: soroban_sdk::Vec<Address> = soroban_sdk::Vec::new(&env);
     let mut i: u32 = 0;
-    while i < 51 {
+    while i < MAX_LEADERBOARD_SIZE + 10 {
         addresses.push_back(Address::generate(&env));
         i += 1;
     }
 
-    // Populate the leaderboard directly via the internal function.
-    // Creator 0 receives the most tips (51 × 10 M stroops); creator 50
-    // receives the least (1 × 10 M stroops) and should be pruned.
     env.as_contract(&contract_id, || {
         let mut i: u32 = 0;
-        while i < 51 {
+        while i < MAX_LEADERBOARD_SIZE + 10 {
             let addr = addresses.get(i).unwrap();
-            let tips = (51 - i) as i128 * 10_000_000;
+            let tips = (MAX_LEADERBOARD_SIZE + 10 - i) as i128 * 10_000_000;
             let profile = Profile {
                 owner: addr.clone(),
-                username: String::from_str(&env, CREATOR_NAMES[i as usize]),
-                display_name: String::from_str(&env, CREATOR_NAMES[i as usize]),
+                username: String::from_str(&env, "creator"),
+                display_name: String::from_str(&env, "Creator"),
                 bio: String::from_str(&env, ""),
                 website: String::from_str(&env, ""),
                 image_url: String::from_str(&env, ""),
@@ -242,6 +241,7 @@ fn test_leaderboard_max_size() {
                 balance: tips,
                 registered_at: now,
                 updated_at: now,
+                last_active_at: now,
                 verification: VerificationStatus {
                     is_verified: false,
                     verification_type: VerificationType::Unverified,
@@ -251,22 +251,26 @@ fn test_leaderboard_max_size() {
                 domain: String::from_str(&env, ""),
                 domain_verified: false,
                 domain_verified_at: None,
-        custom_min_tip: None,
+                custom_min_tip: None,
             };
-            crate::leaderboard::update_leaderboard(&env, &profile);
+            crate::leaderboard::update_leaderboard(
+                &env,
+                &profile,
+                crate::types::LeaderboardPeriod::AllTime,
+                tips,
+            );
             i += 1;
         }
     });
 
-    let board = client.get_leaderboard(&50);
+    let board = client.get_leaderboard(&crate::types::LeaderboardPeriod::AllTime, &MAX_LEADERBOARD_SIZE);
     assert_eq!(
         board.len(),
         MAX_LEADERBOARD_SIZE,
         "leaderboard must retain at most {MAX_LEADERBOARD_SIZE} entries"
     );
 
-    // The creator at index 50 (1 × 10 M stroops) must have been pruned.
-    let lowest = addresses.get(50).unwrap();
+    let lowest = addresses.get(MAX_LEADERBOARD_SIZE).unwrap();
     let mut found = false;
     let mut j: u32 = 0;
     while j < board.len() {
@@ -278,16 +282,67 @@ fn test_leaderboard_max_size() {
     }
     assert!(
         !found,
-        "lowest-tipped creator must be pruned from the top-50"
+        "lowest-tipped creator must be pruned from the top-N"
     );
 
     env.as_contract(&contract_id, || {
-        assert!(!crate::leaderboard::is_on_leaderboard(&env, &lowest));
+        assert!(!crate::leaderboard::is_on_leaderboard(
+            &env,
+            &crate::types::LeaderboardPeriod::AllTime,
+            &lowest
+        ));
         assert!(crate::leaderboard::is_on_leaderboard(
             &env,
+            &crate::types::LeaderboardPeriod::AllTime,
             &addresses.get(0).unwrap()
         ));
     });
+}
+
+#[test]
+fn test_leaderboard_equal_amounts_stay_in_creation_order_and_cap() {
+    let (env, client, contract_id, tipper, _) = setup();
+
+    let alice = Address::generate(&env);
+    let bob = Address::generate(&env);
+    let carol = Address::generate(&env);
+    insert_profile(&env, &contract_id, &alice, "alice");
+    insert_profile(&env, &contract_id, &bob, "bob");
+    insert_profile(&env, &contract_id, &carol, "carol");
+
+    let msg = String::from_str(&env, "");
+    client.send_tip(&tipper, &alice, &10_000_000, &msg, &false, &false, &None, &None);
+    client.send_tip(&tipper, &bob, &10_000_000, &msg, &false, &false, &None, &None);
+    client.send_tip(&tipper, &carol, &10_000_000, &msg, &false, &false, &None, &None);
+
+    let board = client.get_leaderboard(&crate::types::LeaderboardPeriod::AllTime, &MAX_LEADERBOARD_SIZE);
+    assert_eq!(board.len(), 3);
+    assert_eq!(board.get(0).unwrap().address, alice);
+    assert_eq!(board.get(1).unwrap().address, bob);
+    assert_eq!(board.get(2).unwrap().address, carol);
+
+    let cap = MAX_LEADERBOARD_SIZE;
+    let mut addresses: soroban_sdk::Vec<Address> = soroban_sdk::Vec::new(&env);
+    let mut idx: u32 = 0;
+    while idx < cap + 1 {
+        let addr = Address::generate(&env);
+        addresses.push_back(addr.clone());
+        insert_profile(&env, &contract_id, &addr, &format!("user{idx}"));
+        client.send_tip(&tipper, &addr, &10_000_000, &msg, &false, &false, &None, &None);
+        idx += 1;
+    }
+
+    let board_after = client.get_leaderboard(&crate::types::LeaderboardPeriod::AllTime, &MAX_LEADERBOARD_SIZE);
+    assert_eq!(board_after.len(), cap as usize);
+    assert!(
+        board_after.iter().all(|entry| entry.amount == 10_000_000),
+        "all entries at the cap should remain equal"
+    );
+    assert_eq!(
+        board_after.get(0).unwrap().address,
+        alice,
+        "earlier entries keep priority when amounts tie"
+    );
 }
 
 /// A creator who overtakes another must appear at a higher rank after the
@@ -304,10 +359,10 @@ fn test_leaderboard_rank_update() {
     let msg = String::from_str(&env, "");
 
     // Bob starts in the lead.
-    client.send_tip(&tipper, &bob, &50_000_000, &msg, &false, &false);
-    client.send_tip(&tipper, &alice, &10_000_000, &msg, &false, &false);
+    client.send_tip(&tipper, &bob, &50_000_000, &msg, &false, &false, &None, &None);
+    client.send_tip(&tipper, &alice, &10_000_000, &msg, &false, &false, &None, &None);
 
-    let board_before = client.get_leaderboard(&50);
+    let board_before = client.get_leaderboard(&crate::types::LeaderboardPeriod::AllTime, &50);
     assert_eq!(
         board_before.get(0).unwrap().address,
         bob,
@@ -315,9 +370,9 @@ fn test_leaderboard_rank_update() {
     );
 
     // Alice receives a larger tip and overtakes bob.
-    client.send_tip(&tipper, &alice, &100_000_000, &msg, &false, &false);
+    client.send_tip(&tipper, &alice, &100_000_000, &msg, &false, &false, &None, &None);
 
-    let board_after = client.get_leaderboard(&50);
+    let board_after = client.get_leaderboard(&crate::types::LeaderboardPeriod::AllTime, &50);
     assert_eq!(
         board_after.get(0).unwrap().address,
         alice,
@@ -345,9 +400,9 @@ fn test_leaderboard_rank_lookup() {
 
     let msg = String::from_str(&env, "");
     // carol: 5 XLM → rank 1, alice: 3 XLM → rank 2, bob: 1 XLM → rank 3
-    client.send_tip(&tipper, &carol, &50_000_000, &msg, &false, &false);
-    client.send_tip(&tipper, &alice, &30_000_000, &msg, &false, &false);
-    client.send_tip(&tipper, &bob, &10_000_000, &msg, &false, &false);
+    client.send_tip(&tipper, &carol, &50_000_000, &msg, &false, &false, &None, &None);
+    client.send_tip(&tipper, &alice, &30_000_000, &msg, &false, &false, &None, &None);
+    client.send_tip(&tipper, &bob, &10_000_000, &msg, &false, &false, &None, &None);
 
     assert_eq!(
         client.get_leaderboard_rank(&crate::types::LeaderboardPeriod::AllTime, &carol),
@@ -386,13 +441,13 @@ fn test_insert_at_position_zero() {
     insert_profile(&env, &contract_id, &bob, "bob");
 
     let msg = String::from_str(&env, "");
-    client.send_tip(&tipper, &alice, &20_000_000, &msg, &false, &false); // 2 XLM
-    client.send_tip(&tipper, &bob, &10_000_000, &msg, &false, &false); // 1 XLM
+    client.send_tip(&tipper, &alice, &20_000_000, &msg, &false, &false, &None, &None); // 2 XLM
+    client.send_tip(&tipper, &bob, &10_000_000, &msg, &false, &false, &None, &None); // 1 XLM
 
     // carol arrives with the highest tip — must claim rank 1 (index 0).
     let carol = Address::generate(&env);
     insert_profile(&env, &contract_id, &carol, "carol");
-    client.send_tip(&tipper, &carol, &50_000_000, &msg, &false, &false); // 5 XLM
+    client.send_tip(&tipper, &carol, &50_000_000, &msg, &false, &false, &None, &None); // 5 XLM
 
     let board = client.get_leaderboard(&crate::types::LeaderboardPeriod::AllTime, &50);
     assert_eq!(board.len(), 3);
@@ -426,7 +481,7 @@ fn test_insert_when_board_has_one_entry() {
         &30_000_000,
         &String::from_str(&env, ""),
         &false,
-        &false,
+        &false, &None, &None,
     ); // 3 XLM
 
     let board_one = client.get_leaderboard(&crate::types::LeaderboardPeriod::AllTime, &50);
@@ -442,7 +497,7 @@ fn test_insert_when_board_has_one_entry() {
         &10_000_000,
         &String::from_str(&env, ""),
         &false,
-        &false,
+        &false, &None, &None,
     ); // 1 XLM
 
     let board_two = client.get_leaderboard(&crate::types::LeaderboardPeriod::AllTime, &50);
@@ -470,11 +525,11 @@ fn test_no_duplicates_after_update() {
     insert_profile(&env, &contract_id, &alice, "alice");
 
     let msg = String::from_str(&env, "");
-    client.send_tip(&tipper, &alice, &10_000_000, &msg, &false, &false); // tip 1 — 1 XLM
-    client.send_tip(&tipper, &alice, &20_000_000, &msg, &false, &false); // tip 2 — 2 XLM
-    client.send_tip(&tipper, &alice, &30_000_000, &msg, &false, &false); // tip 3 — 3 XLM
+    client.send_tip(&tipper, &alice, &10_000_000, &msg, &false, &false, &None, &None); // tip 1 — 1 XLM
+    client.send_tip(&tipper, &alice, &20_000_000, &msg, &false, &false, &None, &None); // tip 2 — 2 XLM
+    client.send_tip(&tipper, &alice, &30_000_000, &msg, &false, &false, &None, &None); // tip 3 — 3 XLM
 
-    let board = client.get_leaderboard(&50);
+    let board = client.get_leaderboard(&crate::types::LeaderboardPeriod::AllTime, &50);
     assert_eq!(
         board.len(),
         1,

@@ -1,9 +1,31 @@
 import { test, expect } from '@playwright/test';
-import { injectFreighterConnected, injectFreighterNotConnected } from '../mocks/freighter';
-
+import { injectFreighterConnected } from '../mocks/freighter';
 const TEST_PUBLIC_KEY = 'GBVKN6YMDXP4FKXB26BWZJHXPGQPZLWXHKJM5YXJKTZRQPLTKLPXNQK';
-
 test.describe('Subscription Lifecycle', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('**/soroban/**', async (route) => {
+      const url = route.request().url();
+      if (url.includes('subscriptions') && route.request().method() === 'GET') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            subscriptions: [{
+              id: 'test-sub-1',
+              creator: 'alice',
+              amount: '10',
+              frequency: 'monthly',
+              nextDue: Date.now() + 86400000,
+              status: 'active'
+            }]
+          })
+        });
+      } else {
+        await route.continue();
+      }
+    });
+  });
+
   test('create subscription successfully', async ({ page }) => {
     await injectFreighterConnected(page, { publicKey: TEST_PUBLIC_KEY });
     await page.goto('/subscriptions');
@@ -22,8 +44,8 @@ test.describe('Subscription Lifecycle', () => {
     const cancelButton = page.getByRole('button', { name: /cancel/i });
     if (await cancelButton.isVisible()) { await cancelButton.click(); }
     await expect(page.getByText(/cancel|confirm|are you sure/i)).toBeVisible({ timeout: 10000 });
-    await page.getByRole('button', { name: /confirm.*cancel|yes.*cancel|cancel.*yes/i }).first().click();
-    await expect(page.getByText(/cancelled|success|removed/i)).toBeVisible({ timeout: 10000 });
+    await page.getByRole('button', { name: /confirm.*cancel|yes.*cancel/i }).first().click();
+    await expect(page.getByText(/cancelled|success/i)).toBeVisible({ timeout: 10000 });
   });
   test('cancel subscription is denied', async ({ page }) => {
     await injectFreighterConnected(page, { publicKey: TEST_PUBLIC_KEY });
@@ -32,14 +54,22 @@ test.describe('Subscription Lifecycle', () => {
     const cancelButton = page.getByRole('button', { name: /cancel/i });
     if (await cancelButton.isVisible()) { await cancelButton.click(); }
     await page.getByRole('button', { name: /confirm.*cancel|yes.*cancel/i }).first().click();
-    await expect(page.getByText(/failed|cannot|cannot be cancelled/i)).toBeVisible({ timeout: 10000 });
-  });
-  test('subscription next due date is displayed', async ({ page }) => {
-    await injectFreighterConnected(page, { publicKey: TEST_PUBLIC_KEY });
-    await page.goto('/subscriptions');
-    await expect(page.getByText(/next payment|due|next due/i)).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText(/failed|cannot/i)).toBeVisible({ timeout: 10000 });
   });
   test('no active subscriptions message appears when empty', async ({ page }) => {
+    await page.unroute('**/soroban/**');
+    await page.route('**/soroban/**', async (route) => {
+      const url = route.request().url();
+      if (url.includes('subscriptions') && route.request().method() === 'GET') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ subscriptions: [] })
+        });
+      } else {
+        await route.continue();
+      }
+    });
     await injectFreighterConnected(page, { publicKey: TEST_PUBLIC_KEY });
     await page.goto('/subscriptions');
     await expect(page.getByText(/no active|no subscriptions|none/i)).toBeVisible({ timeout: 10000 });

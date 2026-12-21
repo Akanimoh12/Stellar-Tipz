@@ -68,8 +68,9 @@ Our unique credit score algorithm provides transparent creator credibility. For 
 
 **Quick Overview:**
 - Score range: **0–100**
+![Docs CI](https://github.com/Akanimoh12/Stellar-Tipz/actions/workflows/docs-ci.yml/badge.svg)
 - Base score: **40** (all new creators start at Silver tier)
-- Components: Tip volume (20%), X metrics (30%), Account age (10%), Streak bonus (uncapped)
+- Components: Tip volume (20%), X metrics (30%), Account age (10%), Streak bonus (max 10 pts)
 - Maximum score: **100** (Diamond tier)
 
 ### Scoring Tiers
@@ -90,6 +91,59 @@ Our unique credit score algorithm provides transparent creator credibility. For 
 ---
 
 ## 🏗️ Technical Architecture
+
+### System Architecture Diagram
+
+```mermaid
+flowchart TB
+    subgraph Client["Client Layer"]
+        FE["Frontend Web App<br/>React 18 · TypeScript · Vite<br/>(port 3000)"]
+        WALLET["Stellar Wallets<br/>Freighter · xBull · Albedo<br/>(Local TX Signing)"]
+    end
+
+    subgraph Backend["Off-Chain Backend (Node.js 20 · TypeScript)"]
+        API["Backend REST & Realtime API<br/>Express · Socket.IO · JWT<br/>(port 4000 /api/v1)"]
+        INDEXER["Soroban Event Indexer<br/>Ledger Polling · Leader Fencing"]
+        JOBS["Background Workers<br/>BullMQ (Credit Scores · Notifications · Webhooks)"]
+        PG[("PostgreSQL 16<br/>Prisma ORM · IndexerCursor<br/>(port 5432)")]
+        REDIS[("Redis 7<br/>Cache · BullMQ · Socket.IO Adapter<br/>(port 6379)")]
+    end
+
+    subgraph Stellar["Stellar Blockchain Layer"]
+        RPC["Soroban RPC & Horizon<br/>(Local :8000 / Testnet / Mainnet)"]
+        CONTRACT["Tipz Smart Contract<br/>Soroban (Rust / Wasm)<br/>Profiles · Tips · Withdrawals · Scores"]
+    end
+
+    %% Tip / Contract Write Path
+    FE -->|"1. Request signature (XDR)"| WALLET
+    WALLET -->|"2. Signed XDR"| FE
+    FE -->|"3. Simulate & submit signed TX"| RPC
+    RPC -->|"4. Execute contract call"| CONTRACT
+
+    %% Event Indexing Read Path
+    CONTRACT -.->|"5. Emit events (TipSent, TipWithdrawn, ...)"| RPC
+    INDEXER -->|"6. Poll contract events"| RPC
+    INDEXER -->|"7. Persist indexed state & cursor"| PG
+    INDEXER -->|"8. Publish realtime events & enqueue jobs"| REDIS
+
+    %% API, Workers & Realtime Path
+    FE <-->|"REST API & WebSocket (Socket.IO)"| API
+    API <-->|"Queries & transactions"| PG
+    API <-->|"Cache & realtime pub/sub"| REDIS
+    JOBS <-->|"Consume queues"| REDIS
+    JOBS <-->|"Update scores & notifications"| PG
+```
+
+### Component Interactions
+
+| Component | Location | Role & Interactions |
+|---|---|---|
+| **Frontend** | `frontend-scaffold/` | React 18 + Vite SPA. Connects to **Freighter**, **xBull**, or **Albedo** via `@creit.tech/stellar-wallets-kit` for local signing, submits signed Soroban transactions directly to **Soroban RPC**, and reads indexed profiles, leaderboards, and live notifications from the **Backend API** over REST and Socket.IO. |
+| **Backend API & Jobs** | `backend/src/server.ts`, `backend/src/jobs/` | Express REST API (`/api/v1`) and Socket.IO realtime server backed by **PostgreSQL** (via Prisma) and **Redis**. BullMQ background workers process credit score recalculations, notifications, and outgoing webhooks. |
+| **Soroban Event Indexer** | `backend/src/indexer/` | Continuously polls **Soroban RPC** for Tipz contract events, tracks progress in PostgreSQL (`IndexerCursor`) with leader fencing, updates indexed tip/profile/leaderboard tables, and broadcasts realtime updates via **Redis** to connected clients. |
+| **Soroban Smart Contract** | `contracts/tipz/` | Rust/Wasm contract on Stellar (`tipz_contract.wasm`) that serves as the on-chain source of truth for creator profiles, XLM/SAC tips, 2% withdrawal fees, refunds, and contract events. |
+
+> For directory layout, module boundaries, transactional guarantees, and design decisions, see [ARCHITECTURE.md](./ARCHITECTURE.md).
 
 ### Blockchain Layer
 - **Network**: Stellar Testnet (launching on Mainnet Q1 2026)
@@ -303,9 +357,9 @@ calculate_score()   // Compute credit score
 
 ### Prerequisites
 ```bash
-Node.js 18+
+Node.js 20+
 Rust & Cargo
-Soroban CLI
+Stellar CLI
 Freighter Wallet extension
 Docker & Docker Compose (optional, for containerized dev)
 ```
@@ -325,22 +379,40 @@ npm install
 npm run dev
 ```
 
+### Monorepo task commands
+
+Use the root Makefile for consistent task names across the frontend, backend,
+and Soroban contracts. Aggregate commands cover every component; prefixed
+commands such as `make backend-test` target one component.
+
+```bash
+make setup       # Install root, backend, and frontend dependencies
+make dev         # Start the full local development environment
+make build       # Build contracts, backend, and frontend
+make test        # Run all three test suites
+make lint        # Run contract, backend, and frontend linters
+make typecheck   # Build contract Wasm before checking backend and frontend types
+
+make contracts-test
+make backend-test
+make frontend-test
+```
+
+Build and type-check results are cached by tracked and untracked source files
+under `.cache/task-runner/`. `make clean` removes build products and this cache.
+Tests and linters always run so their results reflect the current environment.
+
 #### Option B: Docker development environment
 ```bash
-# Build and start all services
-docker compose --profile dev up -d
-
-# Frontend is available at http://localhost:3000
-# Contract changes auto-reload via cargo watch
+# Start the local chain, deploy and initialize the contract, migrate and seed
+# PostgreSQL, then start the API, indexer, jobs, and frontend.
+./scripts/dev-environment.sh up
 
 # View logs
-docker compose logs -f
+./scripts/dev-environment.sh logs
 
-# Run contract tests inside container
-docker compose exec contract cargo test
-
-# Stop all services
-docker compose down
+# Stop services; database volumes are preserved.
+./scripts/dev-environment.sh down
 ```
 
 ### Deploy Contract (Testnet)
@@ -350,8 +422,9 @@ cd contracts/tipz
 cargo build --target wasm32-unknown-unknown --release
 
 # Deploy to Stellar Testnet
-soroban contract deploy \
+stellar contract deploy \
   --wasm target/wasm32-unknown-unknown/release/tipz.wasm \
+  --source-account tipz-dev \
   --network testnet
 ```
 
@@ -468,4 +541,6 @@ Built with ❤️ for the Scaffold Stellar Hackathon
 
 ## Troubleshooting
 
-For common errors and their solutions, see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+For common errors and their solutions, see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). For every smart contract error code with its cause and remedy, see [docs/contract-errors.md](docs/contract-errors.md).
+
+

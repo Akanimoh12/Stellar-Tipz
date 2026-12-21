@@ -1,57 +1,45 @@
 /**
- * Example projection demonstrating metric and tracing usage.
+ * Example showing how a projection can be instrumented with the duration
+ * metric and the `projection:<name>` trace span.
  *
- * This shows how projections can use the timeProjection helper
- * to record duration metrics that are visible per projection.
+ * This is illustrative only — the real dispatcher in `../projections.ts`
+ * times every projection through the same helpers.
  */
-import { timeProjection } from './index.js';
-import { projectionTracer } from './index.js';
+import { timeProjection, projectionTracer } from './index.js';
+import type { DecodedEvent } from '../sorobanClient.js';
 
-// Example projection: process tips
-export async function processTips(events: any[]) {
+/** Time a projection with only the Prometheus duration metric. */
+export async function processTips(
+  events: DecodedEvent[],
+  project: (event: DecodedEvent) => Promise<void>,
+): Promise<number> {
   let processed = 0;
 
   for (const event of events) {
-    // Wrap projection logic with timing metric
-    const end = timeProjection('process_tips');
-
+    const timer = timeProjection('process_tips');
     try {
-      // Simulate projection work
-      await processEvent(event);
-      processed++;
-    } finally {
-      // Record the duration - end() returns a number but we just need to call it
-      end();
-    }
-  }
-
-  return { processed };
-}
-
-// Example projection: update indexes
-export async function updateIndexes(events: any[]) {
-  // Use the tracer for spans if OpenTelemetry is enabled
-  const timer = projectionTracer.timeWithSpan('update_indexes');
-
-  for (const event of events) {
-    try {
-      // Simulate index update work
-      await updateEventIndexes(event);
+      await project(event);
+      processed += 1;
     } finally {
       timer.end();
     }
   }
 
-  return { updated: events.length };
+  return processed;
 }
 
-// Helper functions (placeholder implementations)
-async function processEvent(event: any) {
-  // Actual projection logic would go here
-  await new Promise((resolve) => setTimeout(resolve, 10));
-}
-
-async function updateEventIndexes(event: any) {
-  // Actual index update logic would go here
-  await new Promise((resolve) => setTimeout(resolve, 5));
+/** Time a projection with both the metric and an OpenTelemetry span. */
+export async function updateIndexes(
+  events: DecodedEvent[],
+  project: (event: DecodedEvent) => Promise<void>,
+): Promise<number> {
+  const timer = projectionTracer.timeWithSpan('update_indexes');
+  try {
+    for (const event of events) {
+      await project(event);
+    }
+    return events.length;
+  } finally {
+    timer.end();
+  }
 }

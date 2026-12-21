@@ -2,9 +2,9 @@
 
 extern crate alloc;
 use alloc::format;
-use soroban_sdk::{testutils::Address as _, Address, Env, String};
+use soroban_sdk::{testutils::Address as _, token, Address, Env, String};
 
-use crate::test::test_init::setup_test_contract;
+use crate::test::test_init::{setup_test_contract, setup_test_contract_with_admin};
 use crate::TipzContractClient;
 
 fn register_creator(client: &TipzContractClient, env: &Env, creator: &Address, username: &str) {
@@ -18,6 +18,11 @@ fn register_creator(client: &TipzContractClient, env: &Env, creator: &Address, u
     );
 }
 
+fn fund_tipper(client: &TipzContractClient, env: &Env, tipper: &Address) {
+    let token = client.get_config().native_token;
+    token::StellarAssetClient::new(env, &token).mint(tipper, &100_000_000_000);
+}
+
 #[test]
 fn test_platform_stats() {
     let env = Env::default();
@@ -29,7 +34,8 @@ fn test_platform_stats() {
     let creator3 = Address::generate(&env);
     let tipper = Address::generate(&env);
 
-    let client = setup_test_contract(&env, &admin);
+    let client = setup_test_contract_with_admin(&env, &admin);
+    fund_tipper(&client, &env, &tipper);
 
     // Register 3 creators
     register_creator(&client, &env, &creator1, "creator1");
@@ -43,7 +49,7 @@ fn test_platform_stats() {
         &1_000_000,
         &String::from_str(&env, "tip1"),
         &false,
-        &false,
+        &false, &None, &None,
     );
     client.send_tip(
         &tipper,
@@ -51,7 +57,7 @@ fn test_platform_stats() {
         &2_000_000,
         &String::from_str(&env, "tip2"),
         &false,
-        &false,
+        &false, &None, &None,
     );
     client.send_tip(
         &tipper,
@@ -59,7 +65,7 @@ fn test_platform_stats() {
         &3_000_000,
         &String::from_str(&env, "tip3"),
         &false,
-        &false,
+        &false, &None, &None,
     );
     client.send_tip(
         &tipper,
@@ -67,7 +73,7 @@ fn test_platform_stats() {
         &4_000_000,
         &String::from_str(&env, "tip4"),
         &false,
-        &false,
+        &false, &None, &None,
     );
     client.send_tip(
         &tipper,
@@ -75,7 +81,7 @@ fn test_platform_stats() {
         &5_000_000,
         &String::from_str(&env, "tip5"),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     let stats = client.get_platform_stats();
@@ -93,7 +99,8 @@ fn test_stats_update_on_tip() {
     let creator = Address::generate(&env);
     let tipper = Address::generate(&env);
 
-    let client = setup_test_contract(&env, &admin);
+    let client = setup_test_contract_with_admin(&env, &admin);
+    fund_tipper(&client, &env, &tipper);
     register_creator(&client, &env, &creator, "creator");
 
     let before = client.get_platform_stats();
@@ -104,7 +111,7 @@ fn test_stats_update_on_tip() {
         &1_000_000,
         &String::from_str(&env, "tip"),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     let after = client.get_platform_stats();
@@ -121,7 +128,8 @@ fn test_creator_stats() {
     let creator = Address::generate(&env);
     let tipper = Address::generate(&env);
 
-    let client = setup_test_contract(&env, &admin);
+    let client = setup_test_contract_with_admin(&env, &admin);
+    fund_tipper(&client, &env, &tipper);
     register_creator(&client, &env, &creator, "creator");
 
     // Send tips
@@ -131,7 +139,7 @@ fn test_creator_stats() {
         &5_000_000,
         &String::from_str(&env, "tip1"),
         &false,
-        &false,
+        &false, &None, &None,
     );
     client.send_tip(
         &tipper,
@@ -139,7 +147,7 @@ fn test_creator_stats() {
         &10_000_000,
         &String::from_str(&env, "tip2"),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     let stats = client.get_creator_stats(&creator);
@@ -158,7 +166,8 @@ fn test_24h_stats_tracking() {
     let creator = Address::generate(&env);
     let tipper = Address::generate(&env);
 
-    let client = setup_test_contract(&env, &admin);
+    let client = setup_test_contract_with_admin(&env, &admin);
+    fund_tipper(&client, &env, &tipper);
     register_creator(&client, &env, &creator, "creator");
 
     // Send tip
@@ -168,7 +177,7 @@ fn test_24h_stats_tracking() {
         &1_000_000,
         &String::from_str(&env, "tip"),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     let stats = client.get_platform_stats();
@@ -185,7 +194,8 @@ fn test_stats_after_withdrawal() {
     let creator = Address::generate(&env);
     let tipper = Address::generate(&env);
 
-    let client = setup_test_contract(&env, &admin);
+    let client = setup_test_contract_with_admin(&env, &admin);
+    fund_tipper(&client, &env, &tipper);
     register_creator(&client, &env, &creator, "creator");
 
     // Send tip
@@ -195,7 +205,7 @@ fn test_stats_after_withdrawal() {
         &10_000_000,
         &String::from_str(&env, "tip"),
         &false,
-        &false,
+        &false, &None, &None,
     );
 
     // Withdraw
@@ -214,7 +224,8 @@ fn test_platform_stats_multiple_creators() {
     let admin = Address::generate(&env);
     let tipper = Address::generate(&env);
 
-    let client = setup_test_contract(&env, &admin);
+    let client = setup_test_contract_with_admin(&env, &admin);
+    fund_tipper(&client, &env, &tipper);
 
     // Register multiple creators and send tips
     for i in 0..5 {
@@ -228,7 +239,7 @@ fn test_platform_stats_multiple_creators() {
             &((i + 1) as i128 * 1_000_000),
             &String::from_str(&env, "tip"),
             &false,
-            &false,
+            &false, &None, &None,
         );
     }
 

@@ -1,0 +1,19 @@
+# Financial reconciliation mismatch alert (issue #1900).
+# The threshold is configured on the backend with RECONCILIATION_MISMATCH_ALERT_STROOPS
+# and exported as tipz_reconciliation_mismatch_threshold_stroops, so it can be changed
+# per environment without editing this rule.
+groups:
+  - name: stellar-tipz-reconciliation
+    rules:
+      - alert: ReconciliationMismatchAboveThreshold
+        expr: |
+          max(tipz_reconciliation_mismatch_stroops)
+            > max(tipz_reconciliation_mismatch_threshold_stroops)
+        for: 5m
+        labels:
+          severity: critical
+          service: reconciliation
+        annotations:
+          summary: On-chain vs DB financial mismatch is above threshold
+          description: "Latest daily reconciliation differs by {{ $value }} stroops, above the configured threshold."
+          runbook_url: https://github.com/Akanimoh12/Stellar-Tipz/blob/main/docs/runbooks/financial-reconciliation.md#mismatch-above-threshold-alert

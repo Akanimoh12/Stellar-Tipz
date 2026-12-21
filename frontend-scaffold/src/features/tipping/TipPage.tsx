@@ -1,21 +1,18 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
+  AlertTriangle,
   ArrowRight,
-  Globe2,
+  Check,
+  Copy,
   HeartHandshake,
   Lock,
   LockOpen,
-  MessageSquare,
   Wallet,
 } from "lucide-react";
-import { Link, useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 
 import PageContainer from "../../components/layout/PageContainer";
 import Breadcrumbs from "../../components/shared/Breadcrumbs";
-import AmountDisplay from "../../components/shared/AmountDisplay";
-import CreditBadge from "../../components/shared/CreditBadge";
-import VerificationBadge from "../profile/VerificationBadge";
-import Avatar from "../../components/ui/Avatar";
 import Button from "../../components/ui/Button";
 import Card from "../../components/ui/Card";
 import Textarea from "../../components/ui/Textarea";
@@ -31,12 +28,7 @@ import { Profile } from "@/types/contract";
 import TipPageSkeleton from "./TipPageSkeleton";
 import TipAmountInput from "./TipAmountInput";
 import TipResult from "./TipResult";
-import RecentTips from "./RecentTips";
-import GoalProgress from "@/features/profile/GoalProgress";
 import { useGoalStore } from "@/store/goalStore";
-import AchievementGallery from "@/features/achievements/AchievementGallery";
-import StreakDisplay from "@/features/achievements/StreakDisplay";
-import { deriveAchievements } from "@/hooks/useAchievements";
 import { TipConfirmationModal } from "./TipConfirmationModal";
 import { useTipFlow } from "./useTipFlow";
 import { usePageMeta } from "@/hooks/usePageMeta";
@@ -46,21 +38,49 @@ import TransactionTracker, {
   TransactionTrackerStatus,
 } from "./TransactionTracker";
 import { useFormAutosave } from "@/hooks/useFormAutosave";
+import DraftRestoreBanner from "@/components/shared/DraftRestoreBanner";
+import TransactionRestoredNotice from "@/components/shared/TransactionRestoredNotice";
+import ErrorSummary, {
+  ErrorSummaryItem,
+} from "@/components/shared/ErrorSummary";
 import { logger } from "../../services/logger";
+import TipCreatorCard from "./TipCreatorCard";
+import TipPageContext from "./TipPageContext";
+import TipCreatorAchievements from "./TipCreatorAchievements";
+import { useWalletStore } from "@/store/walletStore";
+import { env } from "@/helpers/env";
+import { buildShareableTipUrl, parseTipLinkParams } from "./tipLink";
 
 const TipPage: React.FC = () => {
   const { username } = useParams<{ username: string }>();
+  const [searchParams] = useSearchParams();
+  const urlPreset = useMemo(
+    () => parseTipLinkParams(searchParams),
+    [searchParams],
+  );
   const { connected, connect, publicKey: connectedWallet } = useWallet();
-  const [amount, setAmount] = useState("5");
-  const [message, setMessage] = useState("");
+  const [amount, setAmount] = useState(() => urlPreset.amount ?? "5");
+  const [message, setMessage] = useState(() => urlPreset.message ?? "");
+  const [linkCopied, setLinkCopied] = useState(false);
   const [isEncrypted, setIsEncrypted] = useState(false);
   const [addressError, setAddressError] = useState<string | null>(null);
+  // Error summary for accessible form-level error announcement.
+  const [tipFormErrors, setTipFormErrors] = useState<ErrorSummaryItem[]>([]);
   const { getProfileByUsername } = useContract();
   const [loading, setLoading] = useState(true);
   const [creator, setCreator] = useState<Profile | null>(null);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const goals = useGoalStore((s) => s.goals);
-  const creatorGoal = creator ? goals.find((g) => g.creator === creator.owner && g.active) : undefined;
+  const creatorGoal = creator
+    ? goals.find((g) => g.creator === creator.owner && g.active)
+    : undefined;
+
+  // Detect a mismatch between the wallet's reported network and the app's
+  // configured network. LOCAL is treated as equivalent to TESTNET for this
+  // check because local devnets use the testnet passphrase.
+  const walletNetwork = useWalletStore((s) => s.network);
+  const appNetwork = env.network === "LOCAL" ? "TESTNET" : env.network;
+  const isNetworkMismatch = connected && walletNetwork !== appNetwork;
 
   const fetchCreator = useCallback(async () => {
     if (!username) return;
@@ -83,6 +103,32 @@ const TipPage: React.FC = () => {
   }, [username, getProfileByUsername]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- sync prefilled query params when navigating between preset tip links.
+    if (urlPreset.amount !== undefined) setAmount(urlPreset.amount);
+    if (urlPreset.message !== undefined) setMessage(urlPreset.message);
+  }, [urlPreset.amount, urlPreset.message]);
+
+  const handleCopyPresetLink = useCallback(async () => {
+    if (!creator) return;
+    const shareUrl = buildShareableTipUrl(creator.username, {
+      amount,
+      message,
+    });
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setLinkCopied(true);
+      window.setTimeout(() => setLinkCopied(false), 1800);
+    } catch (err) {
+      logger.warn(
+        "features/tipping/TipPage",
+        "Failed to copy shareable tip link",
+        undefined,
+        err instanceof Error ? err : new Error(String(err)),
+      );
+    }
+  }, [creator, amount, message]);
+
+  useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- fetchCreator performs async contract I/O before state updates settle.
     fetchCreator();
   }, [fetchCreator]);
@@ -91,10 +137,12 @@ const TipPage: React.FC = () => {
     title: loading
       ? "Loading..."
       : creator
-        ? `Tip @${creator.username}`
-        : "Creator Not Found",
+      ? `Tip @${creator.username}`
+      : "Creator Not Found",
     description: creator
-      ? `Send a tip to ${creator.displayName || creator.username} on Stellar Tipz - decentralized, instant, and fair tipping on Stellar Blockchain`
+      ? `Send a tip to ${
+          creator.displayName || creator.username
+        } on Stellar Tipz - decentralized, instant, and fair tipping on Stellar Blockchain`
       : undefined,
     ogUrl: creator
       ? `${window.location.origin}/@${creator.username}`
@@ -112,19 +160,26 @@ const TipPage: React.FC = () => {
   } = useTipFlow(creator?.owner || "");
 
   // Transaction guard to prevent duplicate submissions
-  const { isPending: isTransactionPending, startTransaction } =
-    useTransactionGuard();
+  const {
+    isPending: isTransactionPending,
+    startTransaction,
+    restored: txRestored,
+    reset: resetTransactionGuard,
+  } = useTransactionGuard();
 
-  const { clearSaved: clearTipDraft } = useFormAutosave({
+  const {
+    hasDraft,
+    draftSavedAt,
+    restoreDraft,
+    discardDraft: discardTipDraft,
+    clearSaved: clearTipDraft,
+  } = useFormAutosave({
     storageKey: "tipz_tip_form",
     data: { amount, message },
     onRestore: (saved) => {
       if (typeof saved.amount === "string") setAmount(saved.amount);
       if (typeof saved.message === "string") setMessage(saved.message);
     },
-    intervalMs: 5000,
-    ttlMs: 24 * 60 * 60 * 1000,
-    restorePrompt: "Restore saved tip?",
   });
 
   useEffect(() => {
@@ -136,6 +191,7 @@ const TipPage: React.FC = () => {
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setAddressError(null);
+    setTipFormErrors([]);
 
     // Guard against submission during pending transaction
     if (isTransactionPending || step === "signing" || step === "submitting") {
@@ -146,13 +202,43 @@ const TipPage: React.FC = () => {
     const creatorAddress = creator?.owner ?? "";
     const sanitized = sanitizeStellarAddress(creatorAddress);
     if (!sanitized) {
-      setAddressError("Creator wallet address is invalid. Cannot send tip.");
+      const msg = "Creator wallet address is invalid. Cannot send tip.";
+      setAddressError(msg);
+      setTipFormErrors([
+        {
+          fieldId: "tip-address-error",
+          label: "Creator Address",
+          message: msg,
+        },
+      ]);
       return;
     }
 
     const tipCheck = canTipAddress(sanitized, connectedWallet ?? undefined);
     if (!tipCheck.valid) {
-      setAddressError(tipCheck.error ?? "Cannot tip this address.");
+      const msg = tipCheck.error ?? "Cannot tip this address.";
+      setAddressError(msg);
+      setTipFormErrors([
+        {
+          fieldId: "tip-address-error",
+          label: "Creator Address",
+          message: msg,
+        },
+      ]);
+      return;
+    }
+
+    // Block signing when the wallet is on a different network than the app.
+    if (isNetworkMismatch) {
+      const msg = `Network mismatch: your wallet is on ${walletNetwork} but this app is configured for ${appNetwork}. Switch your wallet to ${appNetwork} before signing.`;
+      setAddressError(msg);
+      setTipFormErrors([
+        {
+          fieldId: "tip-address-error",
+          label: "Network",
+          message: msg,
+        },
+      ]);
       return;
     }
 
@@ -178,8 +264,7 @@ const TipPage: React.FC = () => {
     return (
       <PageContainer maxWidth="xl" className="py-20">
         <ErrorState
-          category={categorizeError(fetchError || "Not Found").category}
-          message={categorizeError(fetchError || "Not Found").message}
+          errorData={categorizeError(fetchError || "Not Found")}
           onRetry={fetchCreator}
         />
       </PageContainer>
@@ -187,7 +272,7 @@ const TipPage: React.FC = () => {
   }
 
   return (
-    <PageContainer maxWidth="xl" className="space-y-8 py-10">
+    <PageContainer maxWidth="xl" className="space-y-8 py-10 pb-safe">
       <Breadcrumbs
         items={[
           { label: "Home", href: "/" },
@@ -198,104 +283,28 @@ const TipPage: React.FC = () => {
         aria-labelledby="tip-creator-heading"
         className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]"
       >
-        <Card className="space-y-6" padding="lg">
-          <div className="flex flex-col gap-5 border-b-2 border-dashed border-black pb-6 md:flex-row md:items-center md:justify-between">
-            <div className="flex items-center gap-4">
-              <Avatar
-                src={creator.imageUrl || undefined}
-                address={creator.owner}
-                alt={creator.displayName}
-                fallback={creator.displayName}
-                size="xl"
-                priority
-              />
-              <div>
-                <p className="text-xs font-black uppercase tracking-[0.25em] text-gray-800 dark:text-gray-200">
-                  Tip creator
-                </p>
-                <h1
-                  id="tip-creator-heading"
-                  className="text-3xl font-black uppercase"
-                >
-                  {creator.displayName}
-                </h1>
-                <p className="text-sm font-bold text-gray-600">
-                  @{creator.username}
-                </p>
-                <VerificationBadge
-                  isVerified={creator.verification?.isVerified ?? false}
-                  verificationType={
-                    creator.verification?.verificationType as
-                      | "Identity"
-                      | "SocialMedia"
-                      | "Community"
-                      | undefined
-                  }
-                  domain={creator.domain}
-                  domainVerified={creator.domainVerified}
-                  className="mt-2"
-                />
-                {creator.domain && (
-                  <div className="mt-2 flex flex-wrap items-center gap-2 text-sm font-bold text-gray-700">
-                    <Globe2 size={16} />
-                    <span>{creator.domain}</span>
-                    {creator.domainVerified && (
-                      <VerificationBadge
-                        isVerified={true}
-                        domain={creator.domain}
-                        domainVerified={true}
-                        className="!px-2 !py-0.5"
-                      />
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <CreditBadge score={creator.creditScore} />
-          </div>
-
-          <p className="max-w-2xl text-base leading-7 text-gray-700">
-            {creator.bio}
-          </p>
-
-          <div className="grid gap-4 sm:grid-cols-3">
-            <div className="border-2 border-black bg-yellow-100 p-4">
-              <p className="text-xs font-black uppercase tracking-[0.2em] text-gray-600">
-                Lifetime tips
-              </p>
-              <AmountDisplay
-                amount={creator.totalTipsReceived}
-                className="mt-2 block text-xl"
-              />
-            </div>
-            <div className="border-2 border-black bg-white p-4">
-              <p className="text-xs font-black uppercase tracking-[0.2em] text-gray-600">
-                Supporters
-              </p>
-              <p className="mt-2 text-2xl font-black">
-                {creator.totalTipsCount}
-              </p>
-            </div>
-            <div className="border-2 border-black bg-white p-4">
-              <p className="text-xs font-black uppercase tracking-[0.2em] text-gray-600">
-                X followers
-              </p>
-              <p className="mt-2 text-2xl font-black">
-                {creator.xFollowers.toLocaleString()}
-              </p>
-            </div>
-          </div>
-
-          {creatorGoal && <GoalProgress goal={creatorGoal} creatorAddress={creator.owner} showShare />}
-        </Card>
-
+        <TipCreatorCard creator={creator} goal={creatorGoal} />
         <Card className="space-y-5" padding="lg">
-          <div>
-            <p className="text-xs font-black uppercase tracking-[0.25em] text-gray-800 dark:text-gray-200">
-              Send support
-            </p>
-            <h2 className="mt-2 text-2xl font-black uppercase">Tip in XLM</h2>
+          <TransactionRestoredNotice
+            restored={txRestored}
+            onDismiss={resetTransactionGuard}
+          />
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-black uppercase tracking-[0.25em] text-gray-800 dark:text-gray-200">
+                Send support
+              </p>
+              <h2 className="mt-2 text-2xl font-black uppercase">Tip in XLM</h2>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              icon={linkCopied ? <Check size={14} /> : <Copy size={14} />}
+              onClick={() => void handleCopyPresetLink()}
+            >
+              {linkCopied ? "Link copied" : "Share preset link"}
+            </Button>
           </div>
 
           <div className="border-2 border-black bg-yellow-100 p-4 text-sm font-bold text-gray-800">
@@ -306,6 +315,21 @@ const TipPage: React.FC = () => {
           {!connected && (
             <div className="border-2 border-black bg-orange-100 p-4 text-sm font-bold">
               Connect a wallet before signing the transaction.
+            </div>
+          )}
+
+          {isNetworkMismatch && (
+            <div
+              role="alert"
+              className="border-2 border-black bg-orange-100 p-4 text-sm font-bold flex items-start gap-2"
+            >
+              <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+              <span>
+                Network mismatch: your wallet is on{" "}
+                <strong>{walletNetwork}</strong> but this app requires{" "}
+                <strong>{appNetwork}</strong>. Switch your wallet network before
+                signing.
+              </span>
             </div>
           )}
 
@@ -345,6 +369,17 @@ const TipPage: React.FC = () => {
             />
           ) : (
             <form className="space-y-4" onSubmit={handleSubmit}>
+              {hasDraft && (
+                <DraftRestoreBanner
+                  savedAt={draftSavedAt}
+                  onRestore={restoreDraft}
+                  onDiscard={discardTipDraft}
+                />
+              )}
+
+              {/* Error summary — auto-focuses when address/amount errors are present */}
+              <ErrorSummary errors={tipFormErrors} />
+
               <TipAmountPresets
                 value={amount}
                 onChange={(nextAmount) => setAmount(String(nextAmount))}
@@ -357,6 +392,7 @@ const TipPage: React.FC = () => {
 
               {addressError && (
                 <div
+                  id="tip-address-error"
                   role="alert"
                   className="border-2 border-red-600 bg-red-50 p-3 text-sm font-bold text-red-700"
                 >
@@ -370,6 +406,7 @@ const TipPage: React.FC = () => {
                 maxLength={MAX_MESSAGE_LENGTH}
                 warnAt={250}
                 dangerAt={270}
+                showRemaining
                 value={message}
                 onChange={(event) => setMessage(event.target.value)}
               />
@@ -383,11 +420,7 @@ const TipPage: React.FC = () => {
                     : "border-gray-300 bg-white text-gray-500 hover:border-gray-400"
                 }`}
               >
-                {isEncrypted ? (
-                  <Lock size={14} />
-                ) : (
-                  <LockOpen size={14} />
-                )}
+                {isEncrypted ? <Lock size={14} /> : <LockOpen size={14} />}
                 {isEncrypted ? "Encrypted message" : "Encrypt message"}
               </button>
 
@@ -396,6 +429,7 @@ const TipPage: React.FC = () => {
                   <Button
                     type="submit"
                     loading={step === "signing" || step === "submitting"}
+                    disabled={isNetworkMismatch}
                     icon={<HeartHandshake size={18} />}
                     iconRight={<ArrowRight size={18} />}
                     className="sm:flex-1"
@@ -462,85 +496,11 @@ const TipPage: React.FC = () => {
         </Card>
       </section>
 
-      <section
-        role="region"
-        aria-label="Tipping context and recent activity"
-        className="grid gap-6 lg:grid-cols-[0.9fr_1.1fr]"
-      >
-        <Card className="space-y-4">
-          <div className="flex items-center gap-3">
-            <MessageSquare size={18} />
-            <h2 className="text-xl font-black uppercase">
-              Why supporters tip here
-            </h2>
-          </div>
-          <ul className="space-y-3 text-sm font-medium leading-6 text-gray-700">
-            <li>
-              Tips settle quickly on Stellar and creators keep the majority of
-              every payment.
-            </li>
-            <li>
-              Every profile has a visible reputation signal through the on-chain
-              credit score.
-            </li>
-            <li>
-              Supporters can pair value with a message, making each tip feel
-              personal.
-            </li>
-          </ul>
-          <Link
-            to="/leaderboard"
-            className="inline-flex text-sm font-black uppercase underline"
-          >
-            Explore the leaderboard
-          </Link>
-        </Card>
-
-        <Card className="space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-xl font-black uppercase">Recent activity</h2>
-            <Link
-              to="/dashboard"
-              className="text-sm font-black uppercase underline"
-            >
-              View dashboard
-            </Link>
-          </div>
-          <RecentTips address={creator.owner} />
-        </Card>
-      </section>
-
-      <section
-        role="region"
-        aria-labelledby="creator-achievements-heading"
-        className="space-y-6"
-      >
-        <h2
-          id="creator-achievements-heading"
-          className="text-2xl font-black uppercase tracking-tight"
-        >
-          Creator Achievements
-        </h2>
-
-        {(creator.streak ?? 0) > 0 && (
-          <Card padding="lg" className="border-4 shadow-brutalist">
-            <h3 className="text-lg font-black uppercase mb-4">Streak</h3>
-            <StreakDisplay
-              current={creator.streak ?? 0}
-              longest={creator.streak ?? 0}
-            />
-          </Card>
-        )}
-
-        <Card padding="lg" className="border-4 shadow-brutalist">
-          <AchievementGallery
-            unlockedIds={deriveAchievements(
-              creator.totalTipsCount,
-              creator.streak ?? 0,
-            )}
-          />
-        </Card>
-      </section>
+      <TipPageContext address={creator.owner} />
+      <TipCreatorAchievements
+        totalTipsCount={creator.totalTipsCount}
+        streak={creator.streak}
+      />
     </PageContainer>
   );
 };

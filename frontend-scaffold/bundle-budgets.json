@@ -1,0 +1,91 @@
+{
+  "defaultRouteBudgetKb": 50,
+  "ignoreChunks": [
+    "index",
+    "vendor",
+    "react-vendor",
+    "stellar-sdk"
+  ],
+  "routes": [
+    {
+      "route": "/",
+      "chunk": "LandingPage",
+      "maxGzipKb": 60
+    },
+    {
+      "route": "/register",
+      "chunk": "RegisterPage",
+      "maxGzipKb": 45
+    },
+    {
+      "route": "/profile",
+      "chunk": "ProfilePage",
+      "maxGzipKb": 60
+    },
+    {
+      "route": "/profile/edit",
+      "chunk": "ProfileEditPage",
+      "maxGzipKb": 45
+    },
+    {
+      "route": "/dashboard",
+      "chunk": "DashboardPage",
+      "maxGzipKb": 80
+    },
+    {
+      "route": "/leaderboard",
+      "chunk": "LeaderboardPage",
+      "maxGzipKb": 50
+    },
+    {
+      "route": "/@:username",
+      "chunk": "TipPage",
+      "maxGzipKb": 65
+    },
+    {
+      "route": "/receipt",
+      "chunk": "TipReceipt",
+      "maxGzipKb": 45
+    },
+    {
+      "route": "/embed/@:username",
+      "chunk": "EmbedWidget",
+      "maxGzipKb": 40
+    },
+    {
+      "route": "/transactions",
+      "chunk": "TransactionsPage",
+      "maxGzipKb": 80
+    },
+    {
+      "route": "/settings",
+      "chunk": "SettingsPage",
+      "maxGzipKb": 50
+    },
+    {
+      "route": "/subscriptions",
+      "chunk": "SubscribePage",
+      "maxGzipKb": 50
+    },
+    {
+      "route": "/admin",
+      "chunk": "AdminDashboard",
+      "maxGzipKb": 80
+    },
+    {
+      "route": "/help",
+      "chunk": "HelpPage",
+      "maxGzipKb": 40
+    },
+    {
+      "route": "/health",
+      "chunk": "HealthPage",
+      "maxGzipKb": 30
+    },
+    {
+      "route": "*",
+      "chunk": "NotFoundPage",
+      "maxGzipKb": 25
+    }
+  ]
+}

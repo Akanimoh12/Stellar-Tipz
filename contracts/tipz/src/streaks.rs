@@ -2,12 +2,13 @@
 
 use soroban_sdk::{Address, Env};
 
-use crate::events::emit_streak_milestone;
+use crate::events::{emit_streak_milestone, emit_streak_reset};
 use crate::storage;
 use crate::types::Streak;
 
 const SECONDS_PER_DAY: u64 = 86_400;
-const STREAK_MILESTONES: [u32; 3] = [7, 30, 100];
+/// Default milestone thresholds (in days). Can be updated via admin config in future.
+const DEFAULT_MILESTONES: [u32; 4] = [7, 30, 100, 365];
 
 fn current_day(env: &Env) -> u64 {
     env.ledger().timestamp() / SECONDS_PER_DAY
@@ -39,7 +40,11 @@ pub fn record_tip_streak(env: &Env, supporter: &Address, creator: &Address) -> S
         if today > last_day && is_consecutive(today, last_day) {
             streak.current += 1;
         } else if today > last_day {
+            let broken_streak = streak.current;
             streak.current = 1;
+            if broken_streak > 0 {
+                emit_streak_reset(env, supporter, creator, broken_streak);
+            }
         }
     }
 
@@ -49,10 +54,8 @@ pub fn record_tip_streak(env: &Env, supporter: &Address, creator: &Address) -> S
 
     storage::adjust_creator_streak_bonus(env, creator, streak.bonus_points as i32 - previous_bonus);
 
-    if STREAK_MILESTONES
-        .iter()
-        .any(|milestone| *milestone == streak.current)
-    {
+    // Emit milestone events when current streak reaches configured thresholds
+    if DEFAULT_MILESTONES.contains(&streak.current) {
         emit_streak_milestone(env, supporter, creator, streak.current);
     }
 

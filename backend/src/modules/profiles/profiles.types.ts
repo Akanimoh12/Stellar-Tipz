@@ -1,6 +1,7 @@
-/**
- * Shared types for the profiles module.
- */
+export interface ProfileLink {
+  type: string;
+  url: string;
+}
 
 export interface Profile {
   id: string;
@@ -11,6 +12,9 @@ export interface Profile {
   imageUrl: string | null;
   avatarCid: string | null;
   xHandle: string | null;
+  links: ProfileLink[];
+  creditScore: number | null;
+  creditTier: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -24,8 +28,13 @@ export interface ProfileResponse {
   imageUrl: string | null;
   avatarCid: string | null;
   xHandle: string | null;
+  links: ProfileLink[];
+  creditScore: number | null;
+  creditTier: string | null;
   createdAt: string;
   updatedAt: string;
+  tipsCount: number;
+  totalReceived: string;
 }
 
 export interface UpdateProfileRequest {
@@ -35,4 +44,16 @@ export interface UpdateProfileRequest {
   imageUrl?: string;
   avatarCid?: string;
   xHandle?: string;
+  links?: ProfileLink[];
+  minTipAmount?: string;
+}
+
+export interface CreateProfileRequest {
+  username: string;
+  displayName?: string;
+  bio?: string;
+  imageUrl?: string;
+  avatarCid?: string;
+  xHandle?: string;
+  links?: ProfileLink[];
 }

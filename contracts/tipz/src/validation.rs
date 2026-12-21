@@ -62,25 +62,69 @@ pub fn validate_username(username: &String) -> Result<(), ContractError> {
     Ok(())
 }
 
-/// Validate a display name (1-64 chars, not just whitespace).
+/// Check whether a username is on the reserved list.
+///
+/// Reserved usernames (e.g. `admin`, `support`, `tipz`) are blocked at
+/// registration to prevent impersonation of platform roles and abuse.
+/// The comparison is case-insensitive: `Admin`, `TIPZ`, and `admin` are
+/// all matched against the reserved list.
+///
+/// # Errors
+/// Returns [`ContractError::ReservedUsername`] when the username is reserved.
+pub fn is_reserved_username(username: &String) -> Result<(), ContractError> {
+    let len = username.len() as usize;
+    if len == 0 || len > types::MAX_USERNAME_LENGTH as usize {
+        // Length validation is handled elsewhere; skip reserved check.
+        return Ok(());
+    }
+
+    let mut buf = [0u8; types::MAX_USERNAME_LENGTH as usize];
+    username.copy_into_slice(&mut buf[..len]);
+
+    // Lowercase the candidate in-place for case-insensitive comparison.
+    for b in buf[..len].iter_mut() {
+        if *b >= b'A' && *b <= b'Z' {
+            *b += 32;
+        }
+    }
+
+    let candidate = match core::str::from_utf8(&buf[..len]) {
+        Ok(s) => s,
+        Err(_) => return Ok(()), // Non-ASCII is already rejected by validate_username.
+    };
+
+    for &reserved in types::RESERVED_USERNAMES {
+        if candidate == reserved {
+            return Err(ContractError::ReservedUsername);
+        }
+    }
+
+    Ok(())
+}
+
+/// Validate a display name (1-50 bytes, no leading/trailing whitespace).
 pub fn validate_display_name(display_name: &String) -> Result<(), ContractError> {
     let len = display_name.len();
     if len == 0 || len > types::MAX_DISPLAY_NAME_LENGTH {
         return Err(ContractError::InvalidDisplayName);
     }
 
-    // Check for whitespace only
     let mut buf = [0u8; types::MAX_DISPLAY_NAME_LENGTH as usize];
     display_name.copy_into_slice(&mut buf[..len as usize]);
+    let is_whitespace = |b: u8| matches!(b, b' ' | b'\t' | b'\n' | b'\r');
+
     let mut only_whitespace = true;
     for i in 0..len as usize {
-        if buf[i] != b' ' && buf[i] != b'\t' && buf[i] != b'\n' && buf[i] != b'\r' {
+        if !is_whitespace(buf[i]) {
             only_whitespace = false;
             break;
         }
     }
 
-    if only_whitespace {
+    if only_whitespace
+        || is_whitespace(buf[0])
+        || is_whitespace(buf[(len - 1) as usize])
+    {
         return Err(ContractError::InvalidDisplayName);
     }
 
@@ -129,6 +173,29 @@ pub fn validate_tip_amount(amount: i128, min_amount: i128) -> Result<(), Contrac
         return Err(ContractError::TipBelowMinimum);
     }
     Ok(())
+}
+
+pub fn validate_withdrawal_amount(
+    amount: i128,
+    min_amount: i128,
+    balance: i128,
+) -> Result<i128, ContractError> {
+    if amount < 0 {
+        return Err(ContractError::InvalidAmount);
+    }
+    if balance <= 0 {
+        return Err(ContractError::InsufficientBalance);
+    }
+    if amount == 0 {
+        return Ok(balance);
+    }
+    if amount < min_amount {
+        return Err(ContractError::WdrBelowMin);
+    }
+    if amount > balance {
+        return Err(ContractError::InsufficientBalance);
+    }
+    Ok(amount)
 }
 
 /// Validate a tip amount against the creator's effective minimum.
@@ -189,12 +256,12 @@ pub fn validate_domain(domain: &String) -> Result<(), ContractError> {
 pub fn validate_x_handle(handle: &String) -> Result<(), ContractError> {
     let len = handle.len();
     if len == 0 {
-        return Err(ContractError::InvalidUsername);
+        return Err(ContractError::InvalidInput);
     }
 
     let mut buf = [0u8; 17]; // max 1 + 15
     if len > 16 {
-        return Err(ContractError::InvalidUsername);
+        return Err(ContractError::InvalidInput);
     }
     handle.copy_into_slice(&mut buf[..len as usize]);
 
@@ -202,7 +269,7 @@ pub fn validate_x_handle(handle: &String) -> Result<(), ContractError> {
     let handle_len = len as usize - start;
 
     if handle_len == 0 || handle_len > 15 {
-        return Err(ContractError::InvalidUsername);
+        return Err(ContractError::InvalidInput);
     }
 
     for i in start..len as usize {
@@ -212,7 +279,7 @@ pub fn validate_x_handle(handle: &String) -> Result<(), ContractError> {
             || (c >= b'0' && c <= b'9')
             || c == b'_')
         {
-            return Err(ContractError::InvalidUsername);
+            return Err(ContractError::InvalidInput);
         }
     }
 
@@ -294,10 +361,7 @@ pub fn validate_profile_count(env: &Env) -> Result<(), ContractError> {
 /// Uses a separate counter from the general-purpose rate limiter
 /// to prevent an attacker from exhausting the registration budget
 /// with cheap non-registration operations.
-pub fn validate_registration_rate_limit(
-    env: &Env,
-    address: &Address,
-) -> Result<(), ContractError> {
+pub fn validate_registration_rate_limit(env: &Env, address: &Address) -> Result<(), ContractError> {
     let mut status =
         storage::get_rate_limit_status(env, address).unwrap_or(crate::types::RateLimitStatus {
             count: 0,

@@ -1,33 +1,87 @@
-/**
- * #Issue — Backfill CLI with dry-run support
- *
- * Allows operators to see what a backfill would change before writing.
- *
- * Usage:
- *   npx tsx dist/cli/backfill.main.ts --dry-run   # see what would change
- *   npx tsx dist/cli/backfill.main.ts           # actually write changes
- *
- * The dry-run mode runs all projections in a database transaction and rolls
- * back at the end, so nothing is persisted. A summary of rows that would be
- * inserted or updated is printed regardless of mode.
- */
+#!/usr/bin/env node
 
-import { runBackfill, BackfillOptions } from '../indexer/backfill.js';
 import { logger } from '../common/utils/logger.js';
+import { prisma } from '../db/prisma.js';
+import { detectAndBackfillMissingDays } from '../modules/analytics/analyticsDaily.worker.js';
 
-// Simple CLI entry point
-const args = process.argv.slice(2);
+interface BackfillOptions {
+  startDate: string;
+  endDate: string;
+  json?: boolean;
+}
 
-const dryRun = args.includes('--dry-run') || args.includes('-d');
+async function parseArgs(): Promise<BackfillOptions> {
+  const args = process.argv.slice(2);
+  
+  const options: BackfillOptions = {
+    startDate: '',
+    endDate: '',
+    json: false,
+  };
 
-const options: BackfillOptions = {
-  dryRun,
-};
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--start' && i + 1 < args.length) {
+      options.startDate = args[++i];
+    } else if (arg === '--end' && i + 1 < args.length) {
+      options.endDate = args[++i];
+    } else if (arg === '--json') {
+      options.json = true;
+    }
+  }
 
-logger.info(
-  `🚀 Backfill starting${dryRun ? ' (dry-run mode)' : ''}`,
-);
+  if (!options.startDate || !options.endDate) {
+    throw new Error('Missing required arguments: --start and --end dates required');
+  }
 
-await runBackfill(options);
+  return options;
+}
 
-logger.info('✅ Backfill complete');
+async function main() {
+  try {
+    const options = await parseArgs();
+
+    logger.info({
+      startDate: options.startDate,
+      endDate: options.endDate,
+    }, 'Starting analytics backfill');
+
+    const result = await detectAndBackfillMissingDays(
+      options.startDate,
+      options.endDate,
+      prisma,
+    );
+
+    if (options.json) {
+      console.log(JSON.stringify({
+        success: true,
+        backfilledDays: result.backfilledDays,
+        summaries: result.summaries,
+      }));
+    } else {
+      logger.info({
+        backfilledDays: result.backfilledDays,
+        count: result.backfilledDays.length,
+      }, 'Backfill completed successfully');
+
+      result.summaries.forEach((summary) => {
+        logger.info({
+          date: summary.date,
+          totalTips: summary.totalTips,
+          uniqueSenders: summary.uniqueSenders,
+          uniqueRecipients: summary.uniqueRecipients,
+          totalVolume: summary.totalVolume,
+        }, 'Daily summary');
+      });
+    }
+
+    await prisma.$disconnect();
+    process.exit(0);
+  } catch (error) {
+    logger.error({ error }, 'Backfill failed');
+    await prisma.$disconnect();
+    process.exit(1);
+  }
+}
+
+main();

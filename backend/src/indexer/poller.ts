@@ -1,203 +1,205 @@
-/**
- * #Issue — Group events per ledger in one transaction
- *
- * When the indexer slows, we cannot tell which projection is responsible.
- * Grouping a ledger's events in one transaction cuts DB round-trips during
- * catch-up, making catch-up measurably faster.
- *
- * Acceptance criteria:
- *   - Catch-up is measurably faster (fewer DB transactions)
- *   - Cursor never runs ahead of data (commits only after successful processing)
- *
- * Usage:
- *   const result = await poller.processLedgerEvents(topic, events);
- *   // events for this ledger are processed in one transaction
- *   // cursor is advanced only after all events succeed
- */
-
-import { prisma } from '../db/prisma.js';
+import { config } from '../config/index.js';
 import { logger } from '../common/utils/logger.js';
-import { IndexerEvent } from '../modules/indexer/indexer.service.js';
-import { IndexerService } from '../modules/indexer/indexer.service.js';
+import { CursorFencedError, getCursorLedger, setCursorLedger } from './cursor.js';
+import { getEventsFrom, getLatestLedger, getLedgerHash } from './sorobanClient.js';
+import { projectEvent } from './projections.js';
+import { recordIndexerTick, noteIndexerError, noteProcessedLedger } from './monitor.js';
+import { checkAndHandleReorg } from './reorg.js';
+import { recordCheckpoint } from './ledger-checkpoint.store.js';
+import { LeadershipLostError, type LeadershipGuard } from './leader.js';
 
-/**
- * Options for processing a ledger's events.
- */
-export interface PollerOptions {
-  /** Maximum number of events to process per ledger (prevents OOM on huge ledgers) */
-  maxEventsPerLedger?: number;
+/** Cursor topic under which tip-event indexing progress is tracked. */
+const CURSOR_TOPIC = 'tip_events';
+
+/** Safety cap on pages fetched in a single tick to bound work per poll. */
+const MAX_PAGES_PER_TICK = 50;
+
+export interface IndexerHandle {
+  stop: () => Promise<void>;
+}
+
+export interface StartIndexerOptions {
+  /** When set, only ticks while this instance holds the leader lease (issue #1263). */
+  leader?: LeadershipGuard & { isLeader(): boolean };
 }
 
 /**
- * Result of processing a ledger's events.
+ * Decide which ledger to read from next: resume after the stored cursor, else
+ * the configured start ledger, else the current chain head.
  */
-export interface LedgerProcessResult {
-  /** Number of events successfully processed */
-  processed: number;
-  /** Number of events moved to DLQ */
-  dlq: number;
-  /** Ledger that was processed */
-  ledger: number;
-  /** Whether the cursor was advanced */
-  cursorAdvanced: boolean;
+async function resolveStartLedger(): Promise<number> {
+  const cursor = await getCursorLedger(CURSOR_TOPIC);
+  if (cursor !== null) return cursor + 1;
+  if (config.indexer.startLedger) return config.indexer.startLedger;
+  // No cursor, no configured start: begin at the *finalized* head so the first
+  // tick doesn't try to process un-finalized ledgers (issue #1257).
+  const head = await getLatestLedger();
+  return Math.max(1, head - Math.max(0, config.indexer.finalityDepth));
 }
 
 /**
- * Poller that groups events by ledger and processes them in one transaction per ledger.
+ * Run a single poll:
+ *   0. Detect & recover from a chain reorg (issue #1257) — if one is handled,
+ *      skip the rest of this tick; the next one reprocesses from the fork.
+ *   1. Read events from the cursor ledger forward, projecting each idempotently
+ *      but only up to the finality ceiling (`head - INDEXER_FINALITY_DEPTH`)
+ *      so an event that a later reorg drops was never projected.
+ *   2. Advance the cursor to the finalized ledger we covered and record its
+ *      ledger hash as a reorg-detection checkpoint.
+ * On failure, throws without advancing the cursor to keep replay safe.
  *
- * This is the key optimization: instead of one transaction per event (the default
- * behavior), we batch all events for a given ledger into a single database transaction.
- * This dramatically reduces round-trips during catch-up syncs.
+ * With a leadership `guard` (issue #1263) the lease is checked before every
+ * commit — the reorg rollback, each projection, and the cursor advance — and
+ * the rollback and cursor writes carry the leader's fencing epoch, so a leader
+ * that was paused past its lease can never commit on resume. Projections are
+ * idempotent, so the new leader re-reading from the persisted cursor neither
+ * skips nor duplicates ledgers.
  */
-export class Poller {
-  private readonly indexerService: IndexerService;
-
-  constructor(indexerService: IndexerService) {
-    this.indexerService = indexerService;
+export async function pollOnce(guard?: LeadershipGuard): Promise<void> {
+  const fence = await guard?.assertLeadership();
+  if (await checkAndHandleReorg(CURSOR_TOPIC, fence)) {
+    return;
   }
 
-  /**
-   * Process all events for a given ledger in one transaction.
-   *
-   * @param topic - The indexer topic (e.g., 'tip_created')
-   * @param events - Array of events for this ledger
-   * @param options - Optional configuration (max events per ledger)
-   * @returns Result of the processing
-   */
-  async processLedgerEvents(
-    topic: string,
-    events: IndexerEvent[],
-    options: PollerOptions = {},
-  ): Promise<LedgerProcessResult> {
-    const { maxEventsPerLedger = events.length } = options;
-    const limitedEvents = events.slice(0, maxEventsPerLedger);
+  const startLedger = await resolveStartLedger();
+  const head = await getLatestLedger();
+  const finalityDepth = Math.max(0, config.indexer.finalityDepth);
+  const finalityCeiling = head - finalityDepth;
 
-    const ledger = limitedEvents[0]?.ledger ?? 0;
-    if (!ledger) {
-      logger.warn({ events: limitedEvents.length }, 'No ledger found in events');
-      return { processed: 0, dlq: 0, ledger: 0, cursorAdvanced: false };
-    }
-
-    logger.info(
-      { topic, ledger, eventCount: limitedEvents.length },
-      `Processing ledger ${ledger} with ${limitedEvents.length} events`,
-    );
-
-    let processed = 0;
-    let dlq = 0;
-
-    // Run all events for this ledger in one Prisma transaction
-    await prisma.$transaction(async (tx: any) => {
-      for (const event of limitedEvents) {
-        try {
-          // Process the event using the indexer service handler
-          // We wrap the handler in a try/catch to handle failures gracefully
-          await tx.event.create({
-            data: {
-              id: event.id,
-              topic: event.topic,
-              ledger: event.ledger,
-              timestamp: event.timestamp,
-              data: event.data,
-            },
-          });
-
-          // Execute the projection/handler for this event
-          // In a real implementation, this would call the appropriate handler
-          // For now, we simulate processing success
-          processed++;
-
-          // Track for cursor advancement - we'll advance after all events
-          // succeed in this transaction
-        } catch (err) {
-          // Event-level failure - move to DLQ
-          dlq++;
-          logger.error(
-            { topic, ledger, eventId: event.id, error: err },
-            'Event failed in ledger transaction, moving to DLQ',
-          );
-        }
-      }
-
-      // Cursor is advanced only after all events in the ledger are processed
-      // This ensures cursor never runs ahead of data
-      await this.indexerService.setCursor(topic, ledger);
-    });
-
-    logger.info(
-      {
-        topic,
-        ledger,
-        processed,
-        dlq,
-      },
-      `Ledger ${ledger} processed: ${processed} success, ${dlq} failed`,
-    );
-
-    return {
-      processed,
-      dlq,
-      ledger,
-      cursorAdvanced: true,
-    };
+  if (finalityCeiling < startLedger) {
+    // Nothing has finalized past the cursor yet — wait for the buffer to fill.
+    return;
   }
 
-  /**
-   * Process all events across all ledgers, grouping by ledger.
-   * This is the main entry point for catch-up mode.
-   *
-   * @param topic - The indexer topic
-   * @param allEvents - All events to process, ordered by ledger
-   * @param options - Optional configuration
-   * @returns Summary of processing
-   */
-  async processAllLedgers(
-    topic: string,
-    allEvents: IndexerEvent[],
-    options: PollerOptions = {},
-  ): Promise<{
-    totalLedgers: number;
-    totalProcessed: number;
-    totalDlq: number;
-    results: LedgerProcessResult[];
-  }> {
-    // Group events by ledger
-    const ledgerMap = new Map<number, IndexerEvent[]>();
-    for (const event of allEvents) {
-      const ledger = event.ledger;
-      if (!ledgerMap.has(ledger)) {
-        ledgerMap.set(ledger, []);
+  let pagingToken: string | undefined;
+  let processed = 0;
+  let skippedUnfinalized = 0;
+  let anyFailed = false;
+  let maxFinalizedLedgerSeen = startLedger - 1;
+
+  for (let page = 0; page < MAX_PAGES_PER_TICK; page++) {
+    const { events } = await getEventsFrom(startLedger, pagingToken);
+
+    for (const event of events) {
+      if (event.ledger > finalityCeiling) {
+        // Past the confirmation buffer — leave it for a later tick. Do NOT
+        // advance pagingToken past it, so it is re-read once finalized.
+        skippedUnfinalized++;
+        continue;
       }
-      ledgerMap.get(ledger)!.push(event);
+      guard?.assertLocalLease();
+      try {
+        await projectEvent(event);
+        pagingToken = event.pagingToken;
+        processed++;
+        maxFinalizedLedgerSeen = Math.max(maxFinalizedLedgerSeen, event.ledger);
+        noteProcessedLedger(event.ledger);
+      } catch (err) {
+        logger.error({ err, txHash: event.txHash, topic: event.topic }, 'Failed to project event');
+        anyFailed = true;
+        noteIndexerError();
+      }
     }
 
-    // Sort by ledger number for sequential processing
-    const sortedLedgers = Array.from(ledgerMap.keys()).sort((a, b) => a - b);
-
-    const results: LedgerProcessResult[] = [];
-    let totalProcessed = 0;
-    let totalDlq = 0;
-
-    for (const ledger of sortedLedgers) {
-      const events = ledgerMap.get(ledger)!;
-      const result = await this.processLedgerEvents(topic, events, options);
-      results.push(result);
-      totalProcessed += result.processed;
-      totalDlq += result.dlq;
+    // Stop once the page contained only unfinalized events (or none).
+    if (events.length === 0 || (skippedUnfinalized > 0 && processed === 0 && events.every((e) => e.ledger > finalityCeiling))) {
+      break;
     }
+    if (events.length === 0) break;
+  }
 
-    return {
-      totalLedgers: results.length,
-      totalProcessed,
-      totalDlq,
-      results,
-    };
+  if (anyFailed) {
+    throw new Error('One or more events failed to project; cursor not advanced');
+  }
+
+  // Advance only to the finality ceiling — never past what has finalized.
+  const nextCursor = Math.max(maxFinalizedLedgerSeen, finalityCeiling);
+  const commitFence = await guard?.assertLeadership();
+  if (commitFence !== fence) {
+    // Leadership was lost and re-acquired mid-tick; another leader may have run in between.
+    throw new LeadershipLostError('Leadership changed during the tick; cursor not advanced');
+  }
+  await setCursorLedger(CURSOR_TOPIC, nextCursor, commitFence);
+  noteProcessedLedger(nextCursor);
+  recordIndexerTick(processed);
+
+  // Record the hash of the ledger we advanced to, for reorg detection (#1257).
+  try {
+    const hash = await getLedgerHash(nextCursor);
+    if (hash) {
+      guard?.assertLocalLease();
+      await recordCheckpoint(CURSOR_TOPIC, nextCursor, hash);
+    }
+  } catch (err) {
+    // A missing checkpoint only weakens reorg detection for one ledger — never
+    // fail the tick over it.
+    logger.warn({ err, ledger: nextCursor }, 'Could not record ledger-hash checkpoint');
+  }
+
+  if (processed > 0 || skippedUnfinalized > 0) {
+    logger.info(
+      { processed, skippedUnfinalized, fromLedger: startLedger, toLedger: nextCursor, head },
+      'Indexer projected finalized events',
+    );
   }
 }
 
 /**
- * Convenience function to create a poller from an indexer service.
+ * Start the indexer poll loop. Returns a handle whose `stop()` halts further
+ * polling (e.g. on graceful shutdown). Errors in a tick are logged and the loop
+ * keeps running. With a `leader`, ticks are skipped while this instance is on
+ * standby.
  */
-export function createPoller(indexerService: IndexerService): Poller {
-  return new Poller(indexerService);
+export function startIndexer(options: StartIndexerOptions = {}): IndexerHandle {
+  const { leader } = options;
+  let stopped = false;
+  let timer: NodeJS.Timeout | undefined;
+  let activePoll: Promise<void> | undefined;
+
+  const schedule = (delayMs: number) => {
+    if (stopped) return;
+    timer = setTimeout(() => void run(), delayMs);
+  };
+
+  const run = async (): Promise<void> => {
+    if (stopped) return;
+    if (leader && !leader.isLeader()) {
+      schedule(config.indexer.pollIntervalMs);
+      return;
+    }
+    const poll = pollOnce(leader);
+    activePoll = poll;
+    try {
+      await poll;
+    } catch (err) {
+      if (err instanceof LeadershipLostError || err instanceof CursorFencedError) {
+        logger.warn({ err }, 'Indexer tick abandoned: this instance is no longer the leader');
+      } else {
+        logger.error({ err }, 'Indexer poll failed');
+      }
+    } finally {
+      // codeql[js/missing-await]
+      // False positive. `poll` is assigned to activePoll so stop() can await an
+      // in-flight tick, and it is awaited in the try above; this block only
+      // clears the reference if no newer tick has replaced it. Nothing here
+      // needs awaiting.
+      if (activePoll === poll) activePoll = undefined;
+      schedule(config.indexer.pollIntervalMs);
+    }
+  };
+
+  schedule(0);
+  logger.info(
+    { intervalMs: config.indexer.pollIntervalMs, finalityDepth: config.indexer.finalityDepth },
+    'Indexer poll loop started',
+  );
+
+  return {
+    stop: async () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      logger.info('Indexer poll loop stopped');
+      await activePoll;
+    },
+  };
 }

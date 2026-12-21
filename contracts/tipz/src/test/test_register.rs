@@ -383,20 +383,19 @@ fn register_profile_display_name_too_long() {
 fn register_profile_display_name_max_length_accepted() {
     let (env, client) = setup();
     let caller = Address::generate(&env);
-    // 64 characters — at the limit, must succeed.
+    // 50 bytes — at the limit, must succeed.
     let profile = client.register_profile(
         &caller,
         &String::from_str(&env, "alice"),
-        // 26 + 26 + 12 = 64 chars
         &String::from_str(
             &env,
-            "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijkl",
+            "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwx",
         ),
         &String::from_str(&env, ""),
         &String::from_str(&env, ""),
         &String::from_str(&env, ""),
     );
-    assert_eq!(profile.display_name.len(), 64);
+    assert_eq!(profile.display_name.len(), 50);
 }
 
 // ── bio validation ────────────────────────────────────────────────────────────

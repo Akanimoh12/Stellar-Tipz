@@ -96,6 +96,7 @@ export interface Tip {
   amount: string; // i128 as string
   message: string;
   timestamp: number;
+  ledger?: number;
   isEncrypted?: boolean;
 }
 

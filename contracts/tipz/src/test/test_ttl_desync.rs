@@ -15,7 +15,9 @@ use soroban_sdk::{
 };
 
 use crate::errors::ContractError;
-use crate::storage::{self, DataKey, PROFILE_TTL_MAX_LEDGERS};
+use crate::storage::{
+    self, DataKey, ExtendedDataKey, PERSISTENT_TTL_MAX_LEDGERS, PROFILE_TTL_MAX_LEDGERS,
+};
 use crate::types::Profile;
 use crate::{TipzContract, TipzContractClient};
 
@@ -82,7 +84,7 @@ fn test_bump_profile_ttl_extends_both_entries() {
             .storage()
             .persistent()
             .get_ttl(&DataKey::UsernameToAddress(username));
-        assert_eq!(username_ttl, PROFILE_TTL_MAX_LEDGERS);
+        assert_eq!(username_ttl, PERSISTENT_TTL_MAX_LEDGERS);
     });
 }
 
@@ -93,7 +95,7 @@ fn test_send_tip_bumps_creator_profile_ttl() {
     let (env, client, contract_id, creator, tipper) = setup();
 
     let msg = String::from_str(&env, "great work");
-    client.send_tip(&tipper, &creator, &10_000_000, &msg, &false, &false);
+    client.send_tip(&tipper, &creator, &10_000_000, &msg, &false, &false, &None, &None);
 
     env.as_contract(&contract_id, || {
         let profile_key = DataKey::Profile(creator.clone());
@@ -105,7 +107,31 @@ fn test_send_tip_bumps_creator_profile_ttl() {
             .storage()
             .persistent()
             .get_ttl(&DataKey::UsernameToAddress(profile.username));
-        assert_eq!(username_ttl, PROFILE_TTL_MAX_LEDGERS);
+        assert_eq!(username_ttl, PERSISTENT_TTL_MAX_LEDGERS);
+    });
+}
+
+#[test]
+fn test_send_tip_rebumps_recipient_profile_ttl() {
+    let (env, client, contract_id, creator, tipper) = setup();
+
+    env.as_contract(&contract_id, || {
+        env.storage().persistent().extend_ttl(
+            &DataKey::Profile(creator.clone()),
+            10,
+            1_000,
+        );
+    });
+
+    let msg = String::from_str(&env, "boost");
+    client.send_tip(&tipper, &creator, &10_000_000, &msg, &false, &false, &None, &None);
+
+    env.as_contract(&contract_id, || {
+        let profile_key = DataKey::Profile(creator.clone());
+        assert_eq!(
+            env.storage().persistent().get_ttl(&profile_key),
+            PROFILE_TTL_MAX_LEDGERS
+        );
     });
 }
 
@@ -133,7 +159,7 @@ fn test_update_profile_bumps_ttl() {
             .storage()
             .persistent()
             .get_ttl(&DataKey::UsernameToAddress(profile.username));
-        assert_eq!(username_ttl, PROFILE_TTL_MAX_LEDGERS);
+        assert_eq!(username_ttl, PERSISTENT_TTL_MAX_LEDGERS);
     });
 }
 
@@ -145,7 +171,7 @@ fn test_withdraw_bumps_profile_ttl() {
 
     // Give the creator a balance first
     let msg = String::from_str(&env, "tip");
-    client.send_tip(&tipper, &creator, &50_000_000, &msg, &false, &false);
+    client.send_tip(&tipper, &creator, &50_000_000, &msg, &false, &false, &None, &None);
 
     client.withdraw_tips(&creator, &10_000_000);
 
@@ -159,7 +185,7 @@ fn test_withdraw_bumps_profile_ttl() {
             .storage()
             .persistent()
             .get_ttl(&DataKey::UsernameToAddress(profile.username));
-        assert_eq!(username_ttl, PROFILE_TTL_MAX_LEDGERS);
+        assert_eq!(username_ttl, PERSISTENT_TTL_MAX_LEDGERS);
     });
 }
 
@@ -251,7 +277,7 @@ fn test_get_profile_extends_profile_ttl_on_read() {
             .storage()
             .persistent()
             .get_ttl(&DataKey::UsernameToAddress(profile.username));
-        assert_eq!(username_ttl, PROFILE_TTL_MAX_LEDGERS);
+        assert_eq!(username_ttl, PERSISTENT_TTL_MAX_LEDGERS);
     });
 }
 
@@ -271,6 +297,6 @@ fn test_get_profile_by_username_extends_profile_ttl_on_read() {
             .storage()
             .persistent()
             .get_ttl(&DataKey::UsernameToAddress(profile.username));
-        assert_eq!(username_ttl, PROFILE_TTL_MAX_LEDGERS);
+        assert_eq!(username_ttl, PERSISTENT_TTL_MAX_LEDGERS);
     });
 }

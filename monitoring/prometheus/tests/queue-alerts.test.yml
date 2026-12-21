@@ -1,0 +1,48 @@
+rule_files:
+  - ../rules/queue-alerts.yml
+evaluation_interval: 1m
+tests:
+  # Worker stopped: jobs keep arriving but nothing is processed, so the oldest
+  # waiting job ages one minute per minute and crosses 10 minutes.
+  - interval: 1m
+    input_series:
+      - series: 'tipz_queue_oldest_waiting_job_age_seconds{queue="subscription-charge",critical="true"}'
+        values: '0+60x30'
+      - series: 'tipz_queue_waiting_jobs{queue="subscription-charge",critical="true"}'
+        values: '1+1x30'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: CriticalQueueOldestJobTooOld
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: CriticalQueueOldestJobTooOld
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: jobs
+              queue: subscription-charge
+              critical: "true"
+            exp_annotations:
+              summary: "Critical queue subscription-charge has a job waiting over 10 minutes"
+              description: "The oldest waiting job in subscription-charge is 15m 0s old. The worker is likely stopped or stuck."
+              runbook_url: https://github.com/Akanimoh12/Stellar-Tipz/blob/main/docs/runbooks/queue-backlog.md
+
+  # Healthy worker: the queue never builds a backlog, no alert.
+  - interval: 1m
+    input_series:
+      - series: 'tipz_queue_oldest_waiting_job_age_seconds{queue="payout",critical="true"}'
+        values: '0+0x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: CriticalQueueOldestJobTooOld
+        exp_alerts: []
+
+  # A non-critical queue may lag without paging.
+  - interval: 1m
+    input_series:
+      - series: 'tipz_queue_oldest_waiting_job_age_seconds{queue="ipfs-pin",critical="false"}'
+        values: '0+60x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: CriticalQueueOldestJobTooOld
+        exp_alerts: []
