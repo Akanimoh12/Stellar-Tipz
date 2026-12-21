@@ -191,8 +191,14 @@ pub fn send_tip_token(
     let xlm_equivalent = convert_to_xlm_equivalent(env, token, amount);
 
     // Saturating: a creator's lifetime total must never overflow (issue #042).
-    profile.total_tips_received = profile.total_tips_received.saturating_add(xlm_equivalent);
-    profile.total_tips_count += 1;
+    profile.total_tips_received = profile
+        .total_tips_received
+        .checked_add(xlm_equivalent)
+        .ok_or(ContractError::OverflowError)?;
+    profile.total_tips_count = profile
+        .total_tips_count
+        .checked_add(1)
+        .ok_or(ContractError::OverflowError)?;
 
     // Update credit score based on new tip totals
     profile.credit_score =
@@ -211,7 +217,10 @@ pub fn send_tip_token(
 
     let mut tip_state = storage::get_or_build_send_tip_state(env);
     let tip_id = tip_state.tip_count;
-    tip_state.tip_count += 1;
+    tip_state.tip_count = tip_state
+        .tip_count
+        .checked_add(1)
+        .ok_or(ContractError::OverflowError)?;
     tip_state.total_tips_volume = tip_state
         .total_tips_volume
         .checked_add(xlm_equivalent)

@@ -512,37 +512,28 @@ fn test_send_tip_message_length_overhead() {
 }
 
 
-/// CPU and memory cost of `batch_tip` with max 5 recipients.
+/// CPU and memory cost of `batch_tip` at the configured maximum of 20 recipients.
 ///
-/// Worst-case batch: 5 recipients, each with full leaderboard (50 entries),
-/// all tips counted toward leaderboard (no concentration cap applied yet).
+/// Worst-case fixture: 20 recipients with the all-time leaderboard prefilled
+/// to 50 entries. CI logs exact CPU and memory consumption and enforces
+/// ceilings of 50,000,000 CPU instructions and 15,000,000 memory bytes.
 #[test]
 fn test_batch_tip_max_recipients_budget() {
     let (env, client, contract_id, tipper, _, _) = setup();
-
-    // Pre-fill the leaderboard to capacity once
-    let leaderboard_creators = fill_leaderboard(&env, &contract_id);
-
-    // Register 5 new creators
+    let _leaderboard_creators = fill_leaderboard(&env, &contract_id);
     let mut recipients = soroban_sdk::Vec::new(&env);
-    for i in 0..5 {
+    for i in 0..20 {
         let new_creator = Address::generate(&env);
-        insert_profile(&env, &contract_id, &new_creator, &format!("creator{}", i));
-        recipients.push_back((new_creator, 10_000_000));
+        insert_profile(&env, &contract_id, &new_creator, &format!("creator{i}"));
+        recipients.push_back((new_creator, 1_000_000));
     }
-
     let message = String::from_str(&env, "batch tip");
-
     env.budget().reset_unlimited();
-
     let count = client.batch_tip(&tipper, &recipients, &message).unwrap();
-
     let cpu = env.budget().cpu_instruction_cost();
     let mem = env.budget().memory_bytes_cost();
-
-    soroban_sdk::log!(&env, "batch_tip (5 recipients): CPU={}, MEM={}", cpu, mem);
-
-    assert_eq!(count, 5);
+    soroban_sdk::log!(&env, "batch_tip (20 recipients): CPU={}, MEM={}", cpu, mem);
+    assert_eq!(count, 20);
     assert!(
         cpu <= CPU_BATCH_TIP_MAX,
         "batch_tip CPU {cpu} exceeds threshold {CPU_BATCH_TIP_MAX}"
@@ -552,3 +543,4 @@ fn test_batch_tip_max_recipients_budget() {
         "batch_tip MEM {mem} exceeds threshold {MEM_BATCH_TIP_MAX}"
     );
 }
+

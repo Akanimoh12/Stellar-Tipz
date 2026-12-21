@@ -99,7 +99,7 @@ pub fn get_creator_stats(env: &Env, creator: &Address) -> Result<CreatorStats, C
 }
 
 /// Update 24-hour statistics when a tip is sent
-pub fn update_24h_stats(env: &Env, amount: i128) {
+pub fn update_24h_stats(env: &Env, amount: i128) -> Result<(), ContractError> {
     let now = env.ledger().timestamp();
 
     // Get current 24h window start
@@ -114,9 +114,16 @@ pub fn update_24h_stats(env: &Env, amount: i128) {
         // Increment within current window
         let current_tips = storage::get_tips_last_24h(env);
         let current_volume = storage::get_volume_last_24h(env);
-        storage::set_tips_last_24h(env, current_tips + 1);
-        storage::set_volume_last_24h(env, current_volume + amount);
+        let next_tips = current_tips
+            .checked_add(1)
+            .ok_or(ContractError::OverflowError)?;
+        let next_volume = current_volume
+            .checked_add(amount)
+            .ok_or(ContractError::OverflowError)?;
+        storage::set_tips_last_24h(env, next_tips);
+        storage::set_volume_last_24h(env, next_volume);
     }
+    Ok(())
 }
 
 /// Mark a creator as active (called when they receive a tip)

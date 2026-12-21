@@ -219,6 +219,8 @@ pub enum ExtendedDataKey {
     OracleMaxPriceAgeLedgers,
     /// Accumulated streak bonus points for a creator.
     CreatorStreakBonus(Address),
+    /// Configurable maximum recipients accepted by batch_tip.
+    MaxBatchTipSize,
 }
 
 /// Storage keys for compact performance caches.

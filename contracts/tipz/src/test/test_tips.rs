@@ -14,10 +14,12 @@
 
 #![cfg(test)]
 
+extern crate alloc;
+use alloc::format;
 use soroban_sdk::{testutils::Address as _, token, Address, Env, Map, String, Symbol};
 
 use crate::errors::ContractError;
-use crate::storage::{DataKey, ExtendedDataKey};
+use crate::storage::{self, DataKey, ExtendedDataKey};
 use crate::token as xlm;
 use crate::types::{Profile, Tip, VerificationStatus, VerificationType};
 use crate::TipzContract;
@@ -722,6 +724,69 @@ fn test_multiple_senders_under_concentration_cap() {
 }
 
 
+#[test]
+fn test_lifetime_creator_totals_overflow_returns_error() {
+    let (env, client, contract_id, tipper, creator, _sac) = setup_env();
+    let message = String::from_str(&env, "overflow");
+    let mut profile = client.get_profile(&creator).profile;
+    profile.total_tips_received = i128::MAX;
+    env.as_contract(&contract_id, || storage::set_profile(&env, &profile));
+    let result = client.try_send_tip(
+        &tipper,
+        &creator,
+        &1_000_000,
+        &message,
+        &false,
+        &false,
+        &None,
+        &None,
+    );
+    assert_eq!(result, Err(Ok(ContractError::OverflowError)));
+    profile.total_tips_received = 0;
+    profile.total_tips_count = u32::MAX;
+    env.as_contract(&contract_id, || storage::set_profile(&env, &profile));
+    let result = client.try_send_tip(
+        &tipper,
+        &creator,
+        &1_000_000,
+        &message,
+        &false,
+        &false,
+        &None,
+        &None,
+    );
+    assert_eq!(result, Err(Ok(ContractError::OverflowError)));
+}
+
+#[test]
+fn test_creator_counter_overflow_returns_error() {
+    let (env, _client, contract_id, _tipper, _creator, _sac) = setup_env();
+    let result = env.as_contract(&contract_id, || {
+        env.storage().instance().set(&DataKey::TotalCreators, &u32::MAX);
+        storage::increment_total_creators(&env)
+    });
+    assert_eq!(result, Err(ContractError::OverflowError));
+}
+
+#[test]
+fn test_24h_stats_overflow_returns_error() {
+    let (env, _client, contract_id, _tipper, _creator, _sac) = setup_env();
+    let tip_count_result = env.as_contract(&contract_id, || {
+        storage::set_stats_window_start(&env, env.ledger().timestamp());
+        storage::set_tips_last_24h(&env, u32::MAX);
+        storage::set_volume_last_24h(&env, 0);
+        crate::stats::update_24h_stats(&env, 1)
+    });
+    assert_eq!(tip_count_result, Err(ContractError::OverflowError));
+
+    let volume_result = env.as_contract(&contract_id, || {
+        storage::set_tips_last_24h(&env, 0);
+        storage::set_volume_last_24h(&env, i128::MAX);
+        crate::stats::update_24h_stats(&env, 1)
+    });
+    assert_eq!(volume_result, Err(ContractError::OverflowError));
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // BATCH TIPPING (Issue #XXX)
 // ═══════════════════════════════════════════════════════════════════════════
@@ -765,8 +830,8 @@ fn test_batch_tip_max_recipients() {
         };
         client.register_profile(
             &creator,
-            &String::from_str(&env, username),
-            &String::from_str(&env, username),
+            &String::from_str(&env, &username),
+            &String::from_str(&env, &username),
             &String::from_str(&env, ""),
             &String::from_str(&env, ""),
             &String::from_str(&env, ""),
@@ -796,21 +861,14 @@ fn test_batch_tip_over_max_reverts() {
 
     let mut recipients = soroban_sdk::Vec::new(&env);
 
-    // Try to register 6 creators (exceeds max 5)
-    for i in 0..6 {
+    // Try to submit 21 recipients (exceeds the default max of 20).
+    for i in 0..21 {
         let creator = Address::generate(&env);
-        let username = match i {
-            0 => "user0",
-            1 => "user1",
-            2 => "user2",
-            3 => "user3",
-            4 => "user4",
-            _ => "user5",
-        };
+        let username = format!("user{i}");
         client.register_profile(
             &creator,
-            &String::from_str(&env, username),
-            &String::from_str(&env, username),
+            &String::from_str(&env, &username),
+            &String::from_str(&env, &username),
             &String::from_str(&env, ""),
             &String::from_str(&env, ""),
             &String::from_str(&env, ""),
@@ -861,24 +919,46 @@ fn test_batch_tip_one_invalid_recipient_reverts_all() {
 }
 
 #[test]
-fn test_batch_tip_duplicate_recipient() {
+fn test_batch_tip_duplicate_recipient_is_rejected() {
     let (env, client, _contract_id, tipper, creator, sac) = setup_env();
-    let token_client = token::StellarAssetClient::new(&env, &sac);
+    token::StellarAssetClient::new(&env, &sac).mint(&tipper, &1_000_000_000);
     let msg = String::from_str(&env, "batch");
-
-    token_client.mint(&tipper, &1_000_000_000);
-
     let mut recipients = soroban_sdk::Vec::new(&env);
-    // Same creator twice
     recipients.push_back((creator.clone(), 10_000_000));
     recipients.push_back((creator.clone(), 20_000_000));
-
-    let count = client.batch_tip(&tipper, &recipients, &msg);
-    assert_eq!(count, 2);
-
+    let result = client.try_batch_tip(&tipper, &recipients, &msg);
+    assert_eq!(result, Err(Ok(ContractError::DuplicateRecipient)));
     let profile = client.get_profile(&creator);
-    assert_eq!(profile.profile.total_tips_received, 30_000_000);
-    assert_eq!(profile.profile.total_tips_count, 2);
+    assert_eq!(profile.profile.total_tips_received, 0);
+    assert_eq!(profile.profile.total_tips_count, 0);
+}
+
+#[test]
+fn test_batch_tip_configured_max_size_succeeds() {
+    let (env, client, _contract_id, tipper, _creator, sac) = setup_env();
+    token::StellarAssetClient::new(&env, &sac).mint(&tipper, &1_000_000_000);
+    assert_eq!(client.get_max_batch_size(), 20);
+    let mut recipients = soroban_sdk::Vec::new(&env);
+    for i in 0..20 {
+        let creator = Address::generate(&env);
+        let username = format!("batchuser{i}");
+        client.register_profile(&creator, &String::from_str(&env, &username),
+            &String::from_str(&env, &username), &String::from_str(&env, ""),
+            &String::from_str(&env, ""), &String::from_str(&env, ""));
+        recipients.push_back((creator, 1_000_000));
+    }
+    assert_eq!(
+        client.batch_tip(&tipper, &recipients, &String::from_str(&env, "max batch")),
+        20
+    );
+}
+
+#[test]
+fn test_batch_tip_max_batch_size_can_be_lowered_by_admin() {
+    let (_env, client, _contract_id, _tipper, _creator, _sac) = setup_env();
+    let admin = client.get_config().admin;
+    client.set_max_batch_size(&admin, &3);
+    assert_eq!(client.get_max_batch_size(), 3);
 }
 
 #[test]
