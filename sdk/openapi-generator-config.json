@@ -5,7 +5,7 @@
   "packageDescription": "Auto-generated TypeScript client for Stellar Tipz API",
   "npmName": "@stellar-tipz/sdk",
   "npmVersion": "1.0.0",
-  "npmRepository": "https://github.com/mariam-farrukh/Stellar-Tipz",
+  "npmRepository": "https://github.com/Akanimoh12/Stellar-Tipz",
   "supportsES6": true,
   "withInterfaces": true,
   "generateSourceMap": true,

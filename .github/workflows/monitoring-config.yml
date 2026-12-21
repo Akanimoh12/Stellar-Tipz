@@ -4,18 +4,20 @@ on:
   pull_request:
     paths:
       - 'monitoring/checkly/**'
+      - 'monitoring/prometheus/**'
       - '.github/workflows/monitoring-config.yml'
   push:
     branches: [test-implement-drips]
     paths:
       - 'monitoring/checkly/**'
+      - 'monitoring/prometheus/**'
       - '.github/workflows/monitoring-config.yml'
 
 permissions:
   contents: read
 
 jobs:
-  validate:
+  validate-checkly:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -31,3 +33,20 @@ jobs:
         run: terraform -chdir=monitoring/checkly init -backend=false
       - name: Validate Terraform
         run: terraform -chdir=monitoring/checkly validate
+
+  validate-prometheus:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check Prometheus rule syntax
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" -w /repo prom/prometheus:v2.54.1 \
+            promtool check rules monitoring/prometheus/rules/slo-alerts.yml \
+            monitoring/prometheus/rules/queue-alerts.yml \
+            monitoring/prometheus/rules/reconciliation-alerts.yml
+      - name: Run Prometheus rule tests
+        run: |
+          for test_file in monitoring/prometheus/tests/*.test.yml; do
+            docker run --rm -v "$PWD:/repo:ro" -w /repo prom/prometheus:v2.54.1 \
+              promtool test rules "$test_file"
+          done

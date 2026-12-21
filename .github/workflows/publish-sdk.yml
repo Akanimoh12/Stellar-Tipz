@@ -1,0 +1,100 @@
+name: Publish TypeScript SDK
+
+on:
+  push:
+    tags:
+      - 'sdk-v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Semantic version to publish (for example, 1.0.1)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-sdk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: tipz
+          POSTGRES_PASSWORD: tipz
+          POSTGRES_DB: tipz
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tipz -d tipz"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - name: Resolve and validate package version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            version="${GITHUB_REF_NAME#sdk-v}"
+          else
+            version="$INPUT_VERSION"
+          fi
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid semantic version: $version" >&2
+            exit 1
+          fi
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+      - name: Install backend dependencies
+        run: npm ci --prefix backend
+      - name: Generate Prisma client
+        working-directory: backend
+        run: npx prisma generate
+      - name: Prepare backend environment
+        run: cp backend/.env.example backend/.env
+      - name: Generate and build SDK
+        env:
+          PORT: 4000
+          API_BASE_PATH: /api/v1
+          DATABASE_URL: postgresql://tipz:tipz@localhost:5432/tipz?schema=public
+          REDIS_URL: redis://localhost:6379
+          JWT_SECRET: local-sdk-build-secret-not-for-production
+          STELLAR_NETWORK: TESTNET
+          SOROBAN_RPC_URL: https://soroban-testnet.stellar.org
+          HORIZON_URL: https://horizon-testnet.stellar.org
+          NETWORK_PASSPHRASE: Test SDF Network ; September 2015
+        run: |
+          version="${{ steps.version.outputs.value }}"
+          jq --arg version "$version"             '.packageVersion = $version | .npmVersion = $version | .httpUserAgent = ("StellarTipzSDK/" + $version)'             sdk/openapi-generator-config.json > /tmp/openapi-generator-config.json
+          cp /tmp/openapi-generator-config.json sdk/openapi-generator-config.json
+          npm run sdk:generate
+      - name: Publish to npm
+        working-directory: sdk/stellar-tipz-sdk
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [[ -z "$NODE_AUTH_TOKEN" ]]; then
+            echo "NPM_TOKEN repository secret is required to publish @stellar-tipz/sdk." >&2
+            exit 1
+          fi
+          npm publish --access public --registry https://registry.npmjs.org
