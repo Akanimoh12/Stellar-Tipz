@@ -3,11 +3,22 @@ import { z } from 'zod'
 import { resolveAdminActor } from './admin.middleware.js'
 import {
   createAuditLogSchema,
+  deadLetterJobParamsSchema,
   listAuditLogsQuerySchema,
+  listDeadLetterJobsQuerySchema,
   platformStatsResponseSchema,
+  purgeDeadLetterJobsQuerySchema,
+  requeueDeadLetterQueueBodySchema,
 } from './admin.schema.js'
 import { exportAuditLogs, getPlatformStats, listAuditLogs, logAuditAction } from './admin.service.js'
-import { MANUAL_JOB_NAMES, triggerManualJob } from './manual-jobs.service.js'
+import {
+  MANUAL_JOB_NAMES,
+  listDeadLetters,
+  purgeDeadLetters,
+  requeueDeadLetter,
+  requeueDeadLetterQueue,
+  triggerManualJob,
+} from './manual-jobs.service.js';
 
 /**
  * GET /admin/audit-logs — list audit logs with optional filtering.
@@ -129,5 +140,73 @@ export async function triggerManualJobController(
     res.status(202).json({ data: result })
   } catch (err) {
     next(err)
+  }
+}
+
+// ── Dead-letter jobs (issue #1928) ────────────────────────────────────────────
+
+/** GET /admin/jobs/dead-letter — list dead-lettered jobs, newest failure first. */
+export async function listDeadLetterJobsController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const query = listDeadLetterJobsQuerySchema.parse(req.query);
+    const jobs = await listDeadLetters(query);
+    res.status(200).json({
+      data: jobs,
+      pagination: { limit: query.limit, offset: query.offset, count: jobs.length },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** POST /admin/jobs/dead-letter/:id/requeue — put one dead job back on its queue. */
+export async function requeueDeadLetterJobController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const actorId = resolveAdminActor(req);
+    const { id } = deadLetterJobParamsSchema.parse(req.params);
+    const result = await requeueDeadLetter(actorId, id);
+    res.status(202).json({ data: result });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** POST /admin/jobs/dead-letter/requeue — requeue every dead job of one queue. */
+export async function requeueDeadLetterQueueController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const actorId = resolveAdminActor(req);
+    const { queue } = requeueDeadLetterQueueBodySchema.parse(req.body ?? {});
+    const result = await requeueDeadLetterQueue(actorId, queue);
+    res.status(202).json({ data: result });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** DELETE /admin/jobs/dead-letter?olderThanDays=N — purge old dead-letter rows. */
+export async function purgeDeadLetterJobsController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const actorId = resolveAdminActor(req);
+    const options = purgeDeadLetterJobsQuerySchema.parse(req.query);
+    const result = await purgeDeadLetters(actorId, options);
+    res.status(200).json({ data: result });
+  } catch (err) {
+    next(err);
   }
 }

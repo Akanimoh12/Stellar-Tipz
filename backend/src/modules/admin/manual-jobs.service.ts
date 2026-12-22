@@ -14,6 +14,16 @@ import {
   getAuthChallengeCleanupQueue,
   getRetentionQueue,
 } from '../../jobs/index.js';
+import {
+  listDeadLetterJobs,
+  purgeDeadLetterJobs,
+  requeueDeadLetterJob,
+  requeueDeadLetterJobs,
+  type ListDeadLetterJobsOptions,
+  type PurgeDeadLetterJobsResult,
+  type RequeuedDeadLetterJob,
+  type RequeueQueueResult,
+} from '../../jobs/deadLetter.js';
 
 export const MANUAL_JOB_NAMES = [
   'credit-recompute',
@@ -160,4 +170,89 @@ export async function triggerManualJob(
     });
     throw error;
   }
+}
+
+// ── Dead-letter jobs (issue #1928) ────────────────────────────────────────────
+
+/**
+ * Runs an operator action on dead-letter jobs and writes a success/failure
+ * audit entry with the operator, input, outcome and duration.
+ */
+async function auditedDeadLetterAction<T>(
+  action: string,
+  actorId: string,
+  input: Record<string, unknown>,
+  run: () => Promise<T>,
+  resourceId: (result: T) => string | undefined,
+): Promise<T> {
+  const startedAt = Date.now();
+  try {
+    const result = await run();
+    await createAuditLog({
+      action,
+      actorType: 'user',
+      actorId,
+      trigger: 'manual',
+      input,
+      outcome: 'success',
+      durationMs: Date.now() - startedAt,
+      resourceId: resourceId(result),
+      resourceType: 'dead_letter_job',
+    });
+    return result;
+  } catch (error) {
+    await createAuditLog({
+      action,
+      actorType: 'user',
+      actorId,
+      trigger: 'manual',
+      input,
+      outcome: 'failure',
+      error: error instanceof Error ? error.message : String(error),
+      durationMs: Date.now() - startedAt,
+      resourceType: 'dead_letter_job',
+    });
+    throw error;
+  }
+}
+
+/** Lists dead-letter jobs for the admin API (read-only, not audited here). */
+export function listDeadLetters(options: ListDeadLetterJobsOptions) {
+  return listDeadLetterJobs(options);
+}
+
+/** Requeues one dead-letter job onto its original queue. */
+export function requeueDeadLetter(actorId: string, id: string): Promise<RequeuedDeadLetterJob> {
+  return auditedDeadLetterAction(
+    'dead_letter:requeue',
+    actorId,
+    { id },
+    () => requeueDeadLetterJob(id),
+    (result) => result.id,
+  );
+}
+
+/** Requeues every dead-letter job of one queue. */
+export function requeueDeadLetterQueue(actorId: string, queue: string): Promise<RequeueQueueResult> {
+  return auditedDeadLetterAction(
+    'dead_letter:requeue_queue',
+    actorId,
+    { queue },
+    () => requeueDeadLetterJobs(queue),
+    (result) => result.queue,
+  );
+}
+
+/** Deletes dead-letter jobs older than `olderThanDays` days. */
+export function purgeDeadLetters(
+  actorId: string,
+  options: { olderThanDays: number; queue?: string },
+): Promise<PurgeDeadLetterJobsResult> {
+  return auditedDeadLetterAction(
+    'dead_letter:purge',
+    actorId,
+    { ...options },
+    () => purgeDeadLetterJobs(options),
+    () => options.queue,
+  );
 }

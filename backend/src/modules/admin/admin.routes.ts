@@ -6,6 +6,7 @@ import { ADMIN_ROLE, auditAdminAction } from './admin.middleware.js'
 import { adminFlagsRouter } from '../flags/flags.routes.js'
 import * as adminController from './admin.controller.js'
 import { adminConfigRouter } from './config.routes.js'
+import { MAX_REQUEUE_PER_CALL } from '../../jobs/deadLetter.js';
 
 export const adminRouter = Router()
 
@@ -37,6 +38,18 @@ adminRouter.post('/audit-log', ...adminGuard, adminController.createAuditLogCont
 // the operator, parameters, outcome and job id, so do not double-log here.
 adminRouter.post('/jobs/:name/trigger', ...adminGuard, adminController.triggerManualJobController)
 
+// Dead-letter job tooling (issue #1928). Requeue and purge write their own
+// detailed audit entries in the manual-jobs service, so only listing is wrapped.
+adminRouter.get(
+  '/jobs/dead-letter',
+  ...adminGuard,
+  auditAdminAction('admin.dead_letter.list'),
+  adminController.listDeadLetterJobsController,
+);
+adminRouter.post('/jobs/dead-letter/requeue', ...adminGuard, adminController.requeueDeadLetterQueueController);
+adminRouter.post('/jobs/dead-letter/:id/requeue', ...adminGuard, adminController.requeueDeadLetterJobController);
+adminRouter.delete('/jobs/dead-letter', ...adminGuard, adminController.purgeDeadLetterJobsController);
+
 // Contract config, maintenance mode and the config audit log (issues #1922, #1923).
 adminRouter.use('/config', adminConfigRouter)
 adminRouter.use('/flags', adminFlagsRouter)
@@ -55,6 +68,21 @@ const auditLogSchema = {
   },
   required: ['id', 'actor', 'action', 'createdAt'],
 }
+
+const deadLetterJobSchema = {
+  type: 'object',
+  properties: {
+    id: { type: 'string' },
+    queue: { type: 'string' },
+    jobId: { type: 'string', nullable: true },
+    jobName: { type: 'string' },
+    data: { type: 'object', nullable: true },
+    failedReason: { type: 'string' },
+    attemptsMade: { type: 'integer' },
+    failedAt: { type: 'string', format: 'date-time' },
+  },
+  required: ['id', 'queue', 'jobName', 'failedReason', 'attemptsMade', 'failedAt'],
+};
 
 const platformStatsSchema = {
   type: 'object',
@@ -294,6 +322,145 @@ mergeOpenApiPaths({
         '401': { description: 'Unauthorized' },
         '403': { description: 'Forbidden - requires admin role' },
         '409': { description: 'The same job is already running or queued' },
+      },
+    },
+  },
+  [`${base}/jobs/dead-letter`]: {
+    get: {
+      tags: ['Admin'],
+      summary: 'List dead-letter jobs',
+      description:
+        'Admin-only. Jobs that exhausted their retries, most recent failure first. Filter by queue, job name and failure time.',
+      security: [{ bearerAuth: [] }],
+      parameters: [
+        { name: 'queue', in: 'query', required: false, schema: { type: 'string' } },
+        { name: 'jobName', in: 'query', required: false, schema: { type: 'string' } },
+        { name: 'from', in: 'query', required: false, schema: { type: 'string', format: 'date-time' } },
+        { name: 'to', in: 'query', required: false, schema: { type: 'string', format: 'date-time' } },
+        { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
+        { name: 'offset', in: 'query', required: false, schema: { type: 'integer', minimum: 0, default: 0 } },
+      ],
+      responses: {
+        '200': {
+          description: 'Dead-letter jobs',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  data: { type: 'array', items: deadLetterJobSchema },
+                  pagination: {
+                    type: 'object',
+                    properties: {
+                      limit: { type: 'integer' },
+                      offset: { type: 'integer' },
+                      count: { type: 'integer' },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        '400': { description: 'Invalid query parameters' },
+        '401': { description: 'Unauthorized' },
+        '403': { description: 'Forbidden - requires admin role' },
+      },
+    },
+    delete: {
+      tags: ['Admin'],
+      summary: 'Purge old dead-letter jobs',
+      description: 'Admin-only. Deletes dead-letter jobs that failed more than olderThanDays days ago. Audit-logged.',
+      security: [{ bearerAuth: [] }],
+      parameters: [
+        { name: 'olderThanDays', in: 'query', required: true, schema: { type: 'integer', minimum: 1, maximum: 3650 } },
+        { name: 'queue', in: 'query', required: false, schema: { type: 'string' } },
+      ],
+      responses: {
+        '200': {
+          description: 'Number of jobs purged',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  data: {
+                    type: 'object',
+                    properties: {
+                      purged: { type: 'integer' },
+                      cutoff: { type: 'string', format: 'date-time' },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        '400': { description: 'Invalid query parameters' },
+        '401': { description: 'Unauthorized' },
+        '403': { description: 'Forbidden - requires admin role' },
+      },
+    },
+  },
+  [`${base}/jobs/dead-letter/{id}/requeue`]: {
+    post: {
+      tags: ['Admin'],
+      summary: 'Requeue one dead-letter job',
+      description:
+        'Admin-only. Puts the job back on its original queue with its original name and data and fresh retry attempts, then removes it from the dead-letter list. Audit-logged.',
+      security: [{ bearerAuth: [] }],
+      parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+      responses: {
+        '202': { description: 'Job requeued' },
+        '400': { description: 'The job belongs to a queue whose dead-letter data cannot be replayed' },
+        '401': { description: 'Unauthorized' },
+        '403': { description: 'Forbidden - requires admin role' },
+        '404': { description: 'Dead-letter job not found' },
+      },
+    },
+  },
+  [`${base}/jobs/dead-letter/requeue`]: {
+    post: {
+      tags: ['Admin'],
+      summary: 'Requeue all dead-letter jobs of a queue',
+      description: `Admin-only. Requeues up to ${MAX_REQUEUE_PER_CALL} jobs per call, oldest first; \`remaining\` reports what is left. Audit-logged.`,
+      security: [{ bearerAuth: [] }],
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              properties: { queue: { type: 'string', example: 'x-metrics-refresh' } },
+              required: ['queue'],
+            },
+          },
+        },
+      },
+      responses: {
+        '202': {
+          description: 'Jobs requeued',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  data: {
+                    type: 'object',
+                    properties: {
+                      queue: { type: 'string' },
+                      requeued: { type: 'integer' },
+                      remaining: { type: 'integer' },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        '400': { description: 'Invalid body, or a queue whose dead-letter data cannot be replayed' },
+        '401': { description: 'Unauthorized' },
+        '403': { description: 'Forbidden - requires admin role' },
       },
     },
   },
