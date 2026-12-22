@@ -9,6 +9,7 @@ import {
   type HealthService,
 } from './health.service.js';
 import { logger } from '../../common/utils/logger.js';
+import { DEFAULT_RETRY_AFTER_SECONDS, setRetryAfter } from '../../common/utils/retryAfter.js';
 import { rpcCall } from '../../common/stellar/rpcClient.js';
 import { getIndexerReport } from '../../indexer/monitor.js';
 import { config } from '../../config/index.js';
@@ -148,6 +149,7 @@ export function createHealthRouter(service: HealthService = defaultHealthService
     try {
       const result = await service.getReadyStatus();
       // `degraded` stays 200: the instance still serves traffic, so it must not be pulled.
+      if (result.status === 'fail') setRetryAfter(res, DEFAULT_RETRY_AFTER_SECONDS[503]);
       res.status(result.status === 'fail' ? 503 : 200).json(result);
     } catch (error) {
       next(error);
