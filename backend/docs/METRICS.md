@@ -144,15 +144,18 @@ histogram_quantile(0.99, sum by (le, route) (rate(tipz_http_request_duration_sec
 Volumes are summed as doubles; a single increment above 2^53 stroops (about
 900 million XLM) would lose precision.
 
-### Caches (issues #1265, #1267)
+### Caches (issues #1265, #1267, #1920, #1926)
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
-| `tipz_cache_requests_total` | counter | `cache`, `result`=`hit`\|`miss`\|`coalesced` | Lookups; hit rate = `hit / sum(result)`. `coalesced` = waited on a fill already running (stampede protection) |
-| `tipz_cache_invalidations_total` | counter | `cache` | Entries (search) or generations (analytics) dropped by writes |
+| `tipz_cache_requests_total` | counter | `cache`, `result`=`hit`\|`miss`\|`coalesced`\|`stale` | Lookups; hit rate = `hit / sum(result)`. `coalesced` = waited on a fill already running (stampede protection); `stale` = served an expired entry while it is refreshed in the background |
+| `tipz_cache_invalidations_total` | counter | `cache` | Entries (search) or generations (analytics, contract config) dropped by writes |
+| `tipz_cache_revalidations_total` | counter | `cache`, `outcome`=`refreshed`\|`failed` | Stale-while-revalidate background refreshes; one per key per expiry |
 
 `cache` is one of `search_creators`, `search_trending`, `analytics_rollup`,
-`analytics_platform`, `analytics_creator`. See `docs/CACHING.md`.
+`analytics_platform`, `analytics_creator`, `contract_config`, `leaderboard`,
+`platform_stats`. For `contract_config`, the `hit` rate is the share of config
+reads that never reached the Soroban RPC. See `docs/CACHING.md`.
 
 ### Indexer leadership (issue #1263)
 
