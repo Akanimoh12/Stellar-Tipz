@@ -33,6 +33,7 @@ import { logger } from '../../common/utils/logger.js';
 import { BadRequestError } from '../../common/errors/AppError.js';
 import { rpcCall } from '../../common/stellar/rpcClient.js';
 import { recordConfigChange } from './configAudit.service.js';
+import { getCachedContractConfig } from './configCache.js';
 import type {
   PreparedConfigTx,
   SubmittedConfigTx,
@@ -53,12 +54,6 @@ function getContractId(): string {
   const id = config.stellar.contractId;
   if (!id) throw new BadRequestError('CONTRACT_ID is not configured');
   return id;
-}
-
-function getRpcServer(): SorobanRpc.Server {
-  return new SorobanRpc.Server(config.stellar.rpcUrl, {
-    allowHttp: config.stellar.rpcUrl.startsWith('http://'),
-  });
 }
 
 /**
@@ -206,69 +201,79 @@ export async function submitSetFee(
 
 /**
  * Query the contract for a pending fee change proposal.
- * Returns null if no fee change is currently pending.
+ * Returns null if no fee change is currently pending, or if the RPC cannot be
+ * reached (callers degrade gracefully instead of failing).
+ *
+ * Results are cached in Redis for 5 minutes and invalidated by the indexer when
+ * it sees a fee or config event (issue #1920), so most calls never reach the RPC.
  *
  * The data shape matches what `propose_fee_change_inner` stores on-chain:
  *   (fee_bps: u32, effective_ledger: u32, proposed_ledger: u32, is_decrease: bool)
  */
-export async function getPendingFeeChange(opts: { signal?: AbortSignal } = {}): Promise<PendingFeeChange | null> {
+export async function getPendingFeeChange(): Promise<PendingFeeChange | null> {
   const contractId = getContractId();
 
   try {
-    // Query the contract's `get_pending_fee_change` view function.
-    const contract = new Contract(contractId);
-    const tx = new TransactionBuilder(
-      // Use a placeholder account; we only need to simulate.
-      await rpcCall((server) => server.getAccount(contract.address().toString())).catch(async () => {
-        // If contract address isn't a valid Stellar account, simulate with a different source.
-        throw new BadRequestError('Cannot query pending fee change: RPC unavailable');
-      }),
-      { fee: '100', networkPassphrase: getNetworkPassphrase() },
-    )
-      .addOperation(contract.call('get_pending_fee_change'))
-      .setTimeout(30)
-      .build();
-
-    const sim = await rpcCall((server) => server.simulateTransaction(tx), {
-      signal: opts.signal,
-      operationName: 'simulateTransaction',
-    });
-    if (SorobanRpc.Api.isSimulationError(sim)) {
-      // No pending fee change returns a specific error from the contract.
-      return null;
-    }
-
-    const result = (sim as SorobanRpc.Api.SimulateTransactionSuccessResponse).result;
-    if (!result) return null;
-
-    // The contract returns (fee_bps, effective_ledger, proposed_ledger, is_decrease)
-    // as a tuple. Parse from the XDR result value.
-    const retval = result.retval;
-    // retval is a ScVal; the contract encodes the tuple as a map or vec.
-    // We do a best-effort parse: if it fails, return null so callers
-    // degrade gracefully without a crash.
-    const json = retval.toXDR('base64');
-    logger.debug({ json }, 'Raw pending fee change XDR');
-
-    // The contract encodes the pending fee change as a Vec<(u32,u32,u32,bool)>.
-    // Parse by extracting the raw ScVal fields.
-    const vec = retval.value() as { values: () => { value: () => unknown }[] } | null;
-    if (!vec) return null;
-
-    const items = (vec.values as () => { value: () => unknown }[])();
-    if (!Array.isArray(items) || items.length < 4) return null;
-
-    return {
-      newFeeBps: Number(items[0].value()),
-      effectiveLedger: Number(items[1].value()),
-      proposedLedger: Number(items[2].value()),
-      isDecrease: Boolean(items[3].value()),
-      currentFeeBps: 0, // caller can supplement from get_config if needed
-    };
+    return await getCachedContractConfig('pending_fee_change', () => fetchPendingFeeChange(contractId));
   } catch (err) {
     logger.warn({ err }, 'getPendingFeeChange: could not query contract');
     return null;
   }
+}
+
+/**
+ * Reads the pending fee change from the contract. Throws when the RPC cannot be
+ * reached, so the failure is never cached; resolves null when nothing is pending.
+ */
+async function fetchPendingFeeChange(contractId: string): Promise<PendingFeeChange | null> {
+  // Query the contract's `get_pending_fee_change` view function.
+  const contract = new Contract(contractId);
+  const tx = new TransactionBuilder(
+    // Use a placeholder account; we only need to simulate.
+    await rpcCall((server) => server.getAccount(contract.address().toString())).catch(() => {
+      throw new BadRequestError('Cannot query pending fee change: RPC unavailable');
+    }),
+    { fee: '100', networkPassphrase: getNetworkPassphrase() },
+  )
+    .addOperation(contract.call('get_pending_fee_change'))
+    .setTimeout(30)
+    .build();
+
+  const sim = await rpcCall((server) => server.simulateTransaction(tx), {
+    operationName: 'simulateTransaction',
+  });
+  if (SorobanRpc.Api.isSimulationError(sim)) {
+    // No pending fee change returns a specific error from the contract.
+    return null;
+  }
+
+  const result = (sim as SorobanRpc.Api.SimulateTransactionSuccessResponse).result;
+  if (!result) return null;
+
+  // The contract returns (fee_bps, effective_ledger, proposed_ledger, is_decrease)
+  // as a tuple. Parse from the XDR result value.
+  const retval = result.retval;
+  // retval is a ScVal; the contract encodes the tuple as a map or vec.
+  // We do a best-effort parse: if it fails, return null so callers
+  // degrade gracefully without a crash.
+  const json = retval.toXDR('base64');
+  logger.debug({ json }, 'Raw pending fee change XDR');
+
+  // The contract encodes the pending fee change as a Vec<(u32,u32,u32,bool)>.
+  // Parse by extracting the raw ScVal fields.
+  const vec = retval.value() as { values: () => { value: () => unknown }[] } | null;
+  if (!vec) return null;
+
+  const items = (vec.values as () => { value: () => unknown }[])();
+  if (!Array.isArray(items) || items.length < 4) return null;
+
+  return {
+    newFeeBps: Number(items[0].value()),
+    effectiveLedger: Number(items[1].value()),
+    proposedLedger: Number(items[2].value()),
+    isDecrease: Boolean(items[3].value()),
+    currentFeeBps: 0, // caller can supplement from get_config if needed
+  };
 }
 
 // ── Min tip amount ────────────────────────────────────────────────────────────

@@ -504,7 +504,7 @@ describe('unknown topics', () => {
       ledger: 200,
       txHash: 'fixture-unknown-tx-001',
       pagingToken: '200-0',
-      topic: 'fee_updated',
+      topic: 'fee_dist',
       value: [10, 20],
     };
 
@@ -523,7 +523,7 @@ describe('unknown topics', () => {
       ledger: 200,
       txHash: 'fixture-unknown-tx-002',
       pagingToken: '200-1',
-      topic: 'fee_updated',
+      topic: 'fee_dist',
       value: [10, 20],
     };
 

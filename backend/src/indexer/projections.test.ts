@@ -20,6 +20,7 @@ const {
   mockCreditScoreHistoryUpsert,
   mockPublishProjection,
   mockCreateNotification,
+  mockInvalidateContractConfigCache,
 } = vi.hoisted(() => ({
   mockUserUpsert: vi.fn(),
   mockGoalUpsert: vi.fn(),
@@ -37,6 +38,7 @@ const {
   mockCreditScoreHistoryUpsert: vi.fn(),
   mockPublishProjection: vi.fn(),
   mockCreateNotification: vi.fn(),
+  mockInvalidateContractConfigCache: vi.fn(),
 }));
 
 vi.mock('../db/prisma.js', () => ({
@@ -76,6 +78,10 @@ vi.mock('./realtime-publisher.js', () => ({
 
 vi.mock('../modules/notifications/notifications.service.js', () => ({
   createNotification: mockCreateNotification,
+}));
+
+vi.mock('../modules/admin/configCache.js', () => ({
+  invalidateContractConfigCache: mockInvalidateContractConfigCache,
 }));
 
 /** Build a decoded event; `value` is the positional payload tuple. */
@@ -144,10 +150,36 @@ describe('projectEvent — raw event log', () => {
   });
 
   it('ignores topics with no projection handler', async () => {
-    await projectEvent(event('fee_updated', [10, 20]));
+    await projectEvent(event('fee_dist', ['1000', true]));
     expect(mockUserUpsert).not.toHaveBeenCalled();
     expect(mockGoalUpsert).not.toHaveBeenCalled();
     expect(mockSubUpsert).not.toHaveBeenCalled();
+    expect(mockInvalidateContractConfigCache).not.toHaveBeenCalled();
+  });
+});
+
+describe('projectEvent — admin config events (issue #1920)', () => {
+  it.each([
+    'fee_updated',
+    'fee_propose',
+    'fee_apply',
+    'fee_cancel',
+    'fee_split',
+    'fee_collector',
+    'tip_min',
+    'withdraw_min',
+    'contract_paused',
+    'contract_unpaused',
+  ])('invalidates the contract config cache on %s', async (topic) => {
+    await projectEvent(event(topic, [10, 20]));
+    expect(mockInvalidateContractConfigCache).toHaveBeenCalledOnce();
+    expect(mockEventLogCreate).toHaveBeenCalledOnce();
+  });
+
+  it('invalidates on a replayed config event too', async () => {
+    mockEventLogFindFirst.mockResolvedValue({ id: 'existing' });
+    await projectEvent(event('fee_apply', [10, 20]));
+    expect(mockInvalidateContractConfigCache).toHaveBeenCalledOnce();
   });
 });
 
