@@ -1,8 +1,11 @@
+import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma, prismaRead } from '../../db/prisma.js';
 import { utcTimestamp } from '../../db/sql.js';
 import { NotFoundError } from '../../common/errors/AppError.js';
+import { getOrFillSWR } from '../../common/utils/cache.js';
+import { logger } from '../../common/utils/logger.js';
 import {
   createCursorScope,
   decodeKeysetCursor,
@@ -14,8 +17,17 @@ import type {
   LeaderboardResponse,
   LeaderboardSnapshotResult,
 } from './leaderboard.types.js';
+import { fetchOnChainLeaderboardPosition } from './onchain.service.js';
 
-const CACHE_TTL_SECONDS = 60;
+/**
+ * Leaderboard pages are cached with stale-while-revalidate (issue #1926): fresh
+ * for LEADERBOARD_CACHE_TTL_SECONDS, then served stale for up to
+ * LEADERBOARD_CACHE_STALE_SECONDS while a single caller recomputes the page in
+ * the background, so an expiry under load triggers one ranking query per page
+ * instead of a thundering herd.
+ */
+export const LEADERBOARD_CACHE_TTL_SECONDS = 60;
+export const LEADERBOARD_CACHE_STALE_SECONDS = 300;
 
 const WINDOW_MS: Record<Exclude<TimeWindow, 'all'>, number> = {
   '24h': 24 * 60 * 60 * 1000,
@@ -133,10 +145,18 @@ async function hydrateEntries(rows: RankedRow[], firstRank: number): Promise<Lea
   });
 }
 
+/** Cache key for one leaderboard page; the opaque cursor is hashed to bound the key length. */
+function leaderboardCacheKey(window: TimeWindow, limit: number, offset: number, cursor?: string): string {
+  const page = cursor
+    ? `cursor:${createHash('sha256').update(cursor).digest('hex').slice(0, 32)}`
+    : `offset:${offset}`;
+  return `leaderboard:${window}:${limit}:${page}`;
+}
+
 /**
  * Returns creators ranked by confirmed tip volume. Pages with an opaque
  * `cursor` (keyset, stable under ties); `offset` is still accepted for
- * existing clients but deprecated.
+ * existing clients but deprecated. Pages are served from the SWR cache.
  */
 export async function getLeaderboard(
   window: TimeWindow,
@@ -144,28 +164,22 @@ export async function getLeaderboard(
   offset: number,
   cursor?: string,
 ): Promise<LeaderboardResponse> {
-  const cacheKey = category
-    ? `leaderboard:category:${encodeURIComponent(category)}:${window}:${limit}:${offset}`
-    : null;
+  return getOrFillSWR({
+    cache: 'leaderboard',
+    key: leaderboardCacheKey(window, limit, offset, cursor),
+    ttlSeconds: LEADERBOARD_CACHE_TTL_SECONDS,
+    staleSeconds: LEADERBOARD_CACHE_STALE_SECONDS,
+    fill: () => computeLeaderboard(window, limit, offset, cursor),
+  });
+}
 
-  if (cacheKey) {
-    try {
-      const cached = await redis.get(cacheKey);
-      if (cached) return JSON.parse(cached) as LeaderboardResponse;
-    } catch {
-      // Cache is best-effort; fall through to the database.
-    }
-  }
-
-  const addresses = category
-    ? (
-        await prismaRead.user.findMany({
-          where: { category, deletedAt: null },
-          select: { stellarAddress: true },
-        })
-      ).map((user) => user.stellarAddress)
-    : undefined;
-
+/** Runs the ranking queries for one leaderboard page. */
+async function computeLeaderboard(
+  window: TimeWindow,
+  limit: number,
+  offset: number,
+  cursor?: string,
+): Promise<LeaderboardResponse> {
   const since = getSince(window);
   const scope = createCursorScope('leaderboard', { window });
   const after = cursor ? decodeKeysetCursor(cursor, scope, leaderboardKeysetSchema) : undefined;
@@ -180,10 +194,9 @@ export async function getLeaderboard(
   const data = await hydrateEntries(pageRows, startOffset + 1);
   const last = pageRows[pageRows.length - 1];
 
-  const result: LeaderboardResponse = {
+  return {
     data,
     window,
-    ...(category ? { category } : {}),
     pagination: {
       limit,
       offset: startOffset,
@@ -203,14 +216,6 @@ export async function getLeaderboard(
           : null,
     },
   };
-
-  if (cacheKey) {
-    void redis.set(cacheKey, JSON.stringify(result), 'EX', CACHE_TTL_SECONDS).catch(() => {
-      // Cache writes are best-effort.
-    });
-  }
-
-  return result;
 }
 
 /** Returns a single user's rank for the requested leaderboard window, using the leaderboard's total order. */

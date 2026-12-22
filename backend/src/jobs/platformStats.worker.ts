@@ -2,13 +2,15 @@ import { Worker } from 'bullmq';
 import { bullConnection } from '../db/redis.js';
 import { config } from '../config/index.js';
 import { logger } from '../common/utils/logger.js';
-import { cacheSetJSON } from '../common/utils/cache.js';
-import { computePlatformStats } from '../modules/stats/stats.service.js';
+import { cacheSetSWR } from '../common/utils/cache.js';
+import {
+  computePlatformStats,
+  PLATFORM_STATS_CACHE_KEY,
+  PLATFORM_STATS_STALE_SECONDS,
+} from '../modules/stats/stats.service.js';
 import { getPlatformStatsQueue, PLATFORM_STATS_QUEUE } from './platformStats.queue.js';
 import { scheduleRepeatable } from './scheduler.js';
 import { attachDeadLetterHandler } from './deadLetter.js';
-
-const PLATFORM_STATS_CACHE_KEY = 'stats:platform';
 
 /**
  * Recomputes platform stats and writes them to cache so the public endpoint
@@ -17,7 +19,13 @@ const PLATFORM_STATS_CACHE_KEY = 'stats:platform';
  */
 export async function refreshPlatformStats(): Promise<void> {
   const stats = await computePlatformStats();
-  await cacheSetJSON(PLATFORM_STATS_CACHE_KEY, stats, config.platformStats.cacheTtlSeconds);
+  // Written in the stale-while-revalidate format the stats endpoint reads (issue #1926).
+  await cacheSetSWR(
+    PLATFORM_STATS_CACHE_KEY,
+    stats,
+    config.platformStats.cacheTtlSeconds,
+    PLATFORM_STATS_STALE_SECONDS,
+  );
   logger.info({ totalTips: stats.totalTips, creatorCount: stats.creatorCount }, 'Platform stats refreshed');
 }
 

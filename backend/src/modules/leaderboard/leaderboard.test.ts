@@ -1,9 +1,12 @@
 import request from 'supertest';
 import { Prisma } from '@prisma/client';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../app.js';
 import { createLeaderboardSnapshot, getLeaderboard, getUserRank } from './leaderboard.service.js';
 import { assertConstantQueryCount, queryCounterMiddleware } from '../../common/testing/queryCounter.js';
+import { FakeRedis } from '../../common/testing/fakeRedis.js';
+import { RELEASE_LOCK_SCRIPT } from '../../common/utils/cache.js';
+import { LEADERBOARD_CACHE_TTL_SECONDS } from './leaderboard.service.js';
 
 const {
   mockQueryRaw,
@@ -12,6 +15,8 @@ const {
   mockDeleteMany,
   mockCreateMany,
   mockTransaction,
+  mockPrisma,
+  fakeRedis,
 } = vi.hoisted(() => ({
   mockQueryRaw: vi.fn(),
   mockFindMany: vi.fn(),
@@ -19,10 +24,12 @@ const {
   mockDeleteMany: vi.fn(),
   mockCreateMany: vi.fn(),
   mockTransaction: vi.fn(),
+  mockPrisma: {} as Record<string, unknown>,
+  fakeRedis: { current: null as unknown },
 }));
 
-vi.mock('../../db/prisma.js', () => ({
-  prisma: {
+vi.mock('../../db/prisma.js', () => {
+  Object.assign(mockPrisma, {
     user: { findMany: mockFindMany, findUnique: mockFindUnique },
     leaderboardSnapshot: {
       deleteMany: mockDeleteMany,
@@ -31,8 +38,26 @@ vi.mock('../../db/prisma.js', () => ({
     $queryRaw: mockQueryRaw,
     $transaction: mockTransaction,
     $disconnect: vi.fn(),
-  },
-}));
+  });
+  // Reads go through the read-replica client, which falls back to the primary.
+  return { prisma: mockPrisma, prismaRead: mockPrisma };
+});
+
+// Leaderboard pages are cached (issue #1926); each test gets an empty cache.
+vi.mock('../../db/redis.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../db/redis.js')>();
+  return {
+    ...original,
+    // Module-load-time users (BullMQ workers) keep the real client.
+    get redis() {
+      return fakeRedis.current ?? original.redis;
+    },
+  };
+});
+
+beforeEach(() => {
+  fakeRedis.current = new FakeRedis();
+});
 
 type Creator = { toAddress: string; total: bigint; reachedAtLedger: number };
 
@@ -299,5 +324,66 @@ describe('createLeaderboardSnapshot', () => {
         { period: 'WEEKLY', rank: 2, userId: 'user-2', totalTips: 100n },
       ],
     });
+  });
+});
+
+describe('leaderboard stale-while-revalidate cache (issue #1926)', () => {
+  const T0 = 1_700_000_000_000;
+  const creators = [
+    { toAddress: 'GA1', total: 300n, reachedAtLedger: 1 },
+    { toAddress: 'GA2', total: 200n, reachedAtLedger: 2 },
+  ];
+  /** Ranking queries issued so far (the count query runs once per recompute). */
+  const recomputes = () =>
+    mockQueryRaw.mock.calls.filter((call) => sqlOf(call).sql.includes('AS "creators"')).length;
+
+  beforeEach(() => {
+    (fakeRedis.current as FakeRedis).defineScript(RELEASE_LOCK_SCRIPT, ([key], [token], r) =>
+      r.peek(key) === token ? r.remove(key) : 0,
+    );
+    vi.useFakeTimers({ now: T0, toFake: ['Date'] });
+    serveRankedQueries(creators);
+    mockFindMany.mockImplementation(async () => usersFor(creators));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('serves a cached page without re-running the ranking queries', async () => {
+    const first = await getLeaderboard('all', 20, 0);
+    const second = await getLeaderboard('all', 20, 0);
+
+    expect(second).toEqual(first);
+    expect(recomputes()).toBe(1);
+  });
+
+  it('serves the stale page on expiry and recomputes it once under load', async () => {
+    await getLeaderboard('all', 20, 0);
+    vi.setSystemTime(T0 + (LEADERBOARD_CACHE_TTL_SECONDS + 1) * 1000);
+
+    // GA2 overtakes GA1 after the page was cached.
+    serveRankedQueries([
+      { toAddress: 'GA1', total: 300n, reachedAtLedger: 1 },
+      { toAddress: 'GA2', total: 900n, reachedAtLedger: 2 },
+    ]);
+
+    const burst = await Promise.all(Array.from({ length: 50 }, () => getLeaderboard('all', 20, 0)));
+    expect(burst.every((page) => page.data[0].stellarAddress === 'GA1')).toBe(true);
+
+    await vi.waitFor(async () =>
+      expect(await (fakeRedis.current as FakeRedis).get('leaderboard:all:20:offset:0:revalidate')).toBeNull(),
+    );
+    expect(recomputes()).toBe(2); // the initial fill + exactly one background refresh
+    expect((await getLeaderboard('all', 20, 0)).data[0].stellarAddress).toBe('GA2');
+  });
+
+  it('caches each window and page under its own key', async () => {
+    await getLeaderboard('all', 20, 0);
+    await getLeaderboard('7d', 20, 0);
+    await getLeaderboard('all', 10, 0);
+    await getLeaderboard('all', 20, 5);
+
+    expect(recomputes()).toBe(4);
   });
 });

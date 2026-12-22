@@ -98,6 +98,12 @@ export const config = {
     ) as Record<string, number>,
   },
 
+  /** Public platform stats cache and refresh job (issue #1215). */
+  platformStats: {
+    cacheTtlSeconds: env.PLATFORM_STATS_CACHE_TTL_SECONDS,
+    scheduleCron: env.PLATFORM_STATS_SCHEDULE_CRON,
+  },
+
   og: {
     cacheTtlSeconds: env.OG_CACHE_TTL_SECONDS,
     timeoutMs: env.OG_RENDER_TIMEOUT_MS,

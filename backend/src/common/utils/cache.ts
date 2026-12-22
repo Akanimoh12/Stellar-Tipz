@@ -74,12 +74,23 @@ export async function withRedisTimeout<T>(operation: Promise<T>, ms = REDIS_OP_T
 /**
  * Cache lookups by cache name and outcome, so hit/miss rates can be derived per
  * cache: `hit` = served from Redis, `miss` = this request ran the fill,
- * `coalesced` = waited on a fill already running here or on another instance.
+ * `coalesced` = waited on a fill already running here or on another instance,
+ * `stale` = served an expired entry while it is refreshed in the background.
  */
 const cacheRequestsTotal = createCounter({
   name: 'cache_requests_total',
-  help: 'Cache lookups by cache name and result (hit, miss, coalesced)',
+  help: 'Cache lookups by cache name and result (hit, miss, coalesced, stale)',
   labelNames: ['cache', 'result'] as const,
+});
+
+/**
+ * Background refreshes of stale entries by outcome: `refreshed` (this instance
+ * recomputed the entry), `failed` (the recompute threw; the stale entry stays).
+ */
+const cacheRevalidationsTotal = createCounter({
+  name: 'cache_revalidations_total',
+  help: 'Stale-while-revalidate background refreshes by cache name and outcome',
+  labelNames: ['cache', 'outcome'] as const,
 });
 
 const cacheInvalidationsTotal = createCounter({
@@ -88,7 +99,7 @@ const cacheInvalidationsTotal = createCounter({
   labelNames: ['cache'] as const,
 });
 
-export type CacheLookupResult = 'hit' | 'miss' | 'coalesced';
+export type CacheLookupResult = 'hit' | 'miss' | 'coalesced' | 'stale';
 
 /** Records a cache lookup outcome for the hit/miss rate metrics. */
 export function recordCacheLookup(cache: string, result: CacheLookupResult): void {
@@ -235,4 +246,146 @@ export async function getOrFill<T>(options: GetOrFillOptions<T>): Promise<T> {
   const fill = fillWithLock(options).finally(() => inFlightFills.delete(options.key));
   inFlightFills.set(options.key, fill);
   return fill;
+}
+
+// ── Stale-while-revalidate (issue #1926) ──────────────────────────────────────
+
+export interface GetOrFillSWROptions<T> {
+  /** Metric label identifying the cache (e.g. `leaderboard`). */
+  cache: string;
+  key: string;
+  /** How long an entry is fresh and served as a plain hit. */
+  ttlSeconds: number;
+  /**
+   * How long after going stale an entry may still be served while one caller
+   * recomputes it in the background. Past this, the entry expires from Redis
+   * and the next read is a normal (stampede-protected) miss.
+   */
+  staleSeconds: number;
+  /** Computes the value. At most one caller per key, across instances, runs it at a time. */
+  fill: () => Promise<T>;
+  /** How long the refresh lock is held before it self-expires (a crashed refresher never wedges the key). */
+  revalidateLockTtlMs?: number;
+}
+
+/** Stored form of an SWR entry: the value plus when it stops being fresh. */
+interface SWREntry<T> {
+  value: T;
+  freshUntil: number;
+}
+
+const DEFAULT_REVALIDATE_LOCK_TTL_MS = 30_000;
+
+/** In-process single-flight for background refreshes, keyed by cache key. */
+const inFlightRevalidations = new Map<string, Promise<void>>();
+
+function isSWREntry<T>(raw: unknown): raw is SWREntry<T> {
+  return (
+    typeof raw === 'object' &&
+    raw !== null &&
+    'value' in raw &&
+    typeof (raw as { freshUntil?: unknown }).freshUntil === 'number'
+  );
+}
+
+function toSWREntry<T>(value: T, ttlSeconds: number): SWREntry<T> {
+  return { value, freshUntil: Date.now() + ttlSeconds * 1000 };
+}
+
+/**
+ * Stores `value` as a fresh SWR entry: fresh for `ttlSeconds`, then servable
+ * stale for `staleSeconds` more. For writers that precompute an SWR-cached
+ * value (e.g. a scheduled job) so readers never see a cold key. Never throws.
+ */
+export async function cacheSetSWR(
+  key: string,
+  value: unknown,
+  ttlSeconds: number,
+  staleSeconds: number,
+): Promise<void> {
+  await cacheSetJSON(key, toSWREntry(value, ttlSeconds), ttlSeconds + staleSeconds);
+}
+
+/**
+ * Recomputes a stale entry in the background. Only the caller that wins the
+ * Redis `SET NX PX` refresh lock recomputes; every other caller (on any
+ * instance) keeps serving the stale value, so an expiry under load costs one
+ * recompute per key instead of a thundering herd.
+ */
+async function revalidate<T>(options: GetOrFillSWROptions<T>): Promise<void> {
+  const lockKey = `${options.key}:revalidate`;
+  const token = randomUUID();
+  const lock = await tryLock(lockKey, token, options.revalidateLockTtlMs ?? DEFAULT_REVALIDATE_LOCK_TTL_MS);
+  // Busy: another instance is refreshing. Unavailable: recomputing without the
+  // lock would reintroduce the herd, so keep serving stale until Redis is back.
+  if (lock !== 'acquired') return;
+
+  try {
+    // Another instance may have refreshed between our read and our lock.
+    const current = await readCached<unknown>(options.key);
+    if (isSWREntry<T>(current) && Date.now() < current.freshUntil) return;
+
+    const value = await options.fill();
+    if (redisAvailable()) {
+      await withRedisTimeout(
+        redis.set(
+          options.key,
+          JSON.stringify(toSWREntry(value, options.ttlSeconds)),
+          'EX',
+          options.ttlSeconds + options.staleSeconds,
+        ),
+      );
+    }
+    cacheRevalidationsTotal.inc({ cache: options.cache, outcome: 'refreshed' });
+  } catch (err) {
+    cacheRevalidationsTotal.inc({ cache: options.cache, outcome: 'failed' });
+    logger.warn({ err, key: options.key }, 'Cache background refresh failed; serving stale value');
+  } finally {
+    await releaseLock(lockKey, token);
+  }
+}
+
+function scheduleRevalidation<T>(options: GetOrFillSWROptions<T>): void {
+  if (inFlightRevalidations.has(options.key)) return;
+  const refresh = revalidate(options).finally(() => inFlightRevalidations.delete(options.key));
+  inFlightRevalidations.set(options.key, refresh);
+}
+
+/**
+ * Read-through cache with stale-while-revalidate semantics (issue #1926).
+ *
+ * - **Fresh** entry: returned as a hit.
+ * - **Stale** entry (past `ttlSeconds`, within `staleSeconds`): returned at
+ *   once, and a single background refresh is started under a Redis lock, so
+ *   callers never wait on the recompute and only one recompute runs per key.
+ * - **No entry** (cold, or past the stale window): filled through
+ *   {@link getOrFill}, which already coalesces concurrent misses.
+ *
+ * Like {@link getOrFill}, Redis failures degrade to calling `fill` directly.
+ */
+export async function getOrFillSWR<T>(options: GetOrFillSWROptions<T>): Promise<T> {
+  const cached = await readCached<unknown>(options.key);
+  if (isSWREntry<T>(cached)) {
+    if (Date.now() < cached.freshUntil) {
+      recordCacheLookup(options.cache, 'hit');
+    } else {
+      recordCacheLookup(options.cache, 'stale');
+      scheduleRevalidation(options);
+    }
+    return cached.value;
+  }
+
+  const entry = await getOrFill<unknown>({
+    cache: options.cache,
+    key: options.key,
+    ttlSeconds: options.ttlSeconds + options.staleSeconds,
+    fill: async () => toSWREntry(await options.fill(), options.ttlSeconds),
+  });
+  if (isSWREntry<T>(entry)) return entry.value;
+
+  // The key held a value in another format (written before this cache used
+  // SWR entries): compute directly and overwrite it with an SWR entry.
+  const value = await options.fill();
+  await cacheSetSWR(options.key, value, options.ttlSeconds, options.staleSeconds);
+  return value;
 }

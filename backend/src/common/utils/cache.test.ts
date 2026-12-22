@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeRedis } from '../testing/fakeRedis.js';
 import { registry } from '../observability/prometheus.js';
 
@@ -10,7 +10,7 @@ vi.mock('../../db/redis.js', () => ({
   },
 }));
 
-const { getOrFill, RELEASE_LOCK_SCRIPT } = await import('./cache.js');
+const { getOrFill, getOrFillSWR, cacheSetSWR, RELEASE_LOCK_SCRIPT } = await import('./cache.js');
 
 type Series = { labels: Record<string, string>; value: number };
 
@@ -19,6 +19,15 @@ async function lookups(cache: string): Promise<Record<string, number>> {
   const out: Record<string, number> = {};
   for (const s of (metric?.values ?? []) as Series[]) {
     if (s.labels.cache === cache) out[s.labels.result] = s.value;
+  }
+  return out;
+}
+
+async function revalidations(cache: string): Promise<Record<string, number>> {
+  const metric = (await registry.getMetricsAsJSON()).find((m) => m.name === 'tipz_cache_revalidations_total');
+  const out: Record<string, number> = {};
+  for (const s of (metric?.values ?? []) as Series[]) {
+    if (s.labels.cache === cache) out[s.labels.outcome] = s.value;
   }
   return out;
 }
@@ -114,5 +123,118 @@ describe('getOrFill', () => {
 
     expect(store).toHaveBeenCalledWith(JSON.stringify({ a: 1 }));
     expect(await redis.get('k')).toBeNull();
+  });
+});
+
+describe('getOrFillSWR (issue #1926)', () => {
+  const T0 = 1_700_000_000_000;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: T0, toFake: ['Date'] });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const swr = (fill: () => Promise<unknown>, cache = 'swr') =>
+    getOrFillSWR({ cache, key: 'board', ttlSeconds: 60, staleSeconds: 300, fill });
+
+  it('serves fresh entries as hits and keeps them in Redis for the TTL plus the stale window', async () => {
+    const fill = vi.fn().mockResolvedValue({ v: 1 });
+
+    expect(await swr(fill)).toEqual({ v: 1 });
+    expect(await swr(fill)).toEqual({ v: 1 });
+
+    expect(fill).toHaveBeenCalledTimes(1);
+    expect(await redis.pttl('board')).toBeGreaterThan(359_000);
+    expect(await lookups('swr')).toEqual({ miss: 1, hit: 1 });
+  });
+
+  it('serves the stale value at once and recomputes only once under load', async () => {
+    const fill = vi.fn().mockResolvedValueOnce({ v: 1 });
+    await swr(fill);
+    vi.setSystemTime(T0 + 61_000); // past the TTL, inside the stale window
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    fill.mockImplementationOnce(async () => {
+      await gate;
+      return { v: 2 };
+    });
+
+    // A burst of requests on the expired key: nobody waits on the recompute.
+    const burst = await Promise.all(Array.from({ length: 50 }, () => swr(fill)));
+    expect(burst.every((value) => (value as { v: number }).v === 1)).toBe(true);
+
+    release();
+    await vi.waitFor(async () => expect(await redis.get('board:revalidate')).toBeNull());
+    expect(await swr(fill)).toEqual({ v: 2 });
+
+    expect(fill).toHaveBeenCalledTimes(2); // initial fill + exactly one refresh
+    expect(await redis.get('board:revalidate')).toBeNull(); // refresh lock released
+    expect((await lookups('swr')).stale).toBe(50);
+    expect(await revalidations('swr')).toEqual({ refreshed: 1 });
+  });
+
+  it('leaves the refresh to the instance holding the refresh lock', async () => {
+    const fill = vi.fn().mockResolvedValueOnce({ v: 1 });
+    await swr(fill);
+    vi.setSystemTime(T0 + 61_000);
+    await redis.set('board:revalidate', 'other-instance', 'PX', 30_000, 'NX');
+
+    expect(await swr(fill)).toEqual({ v: 1 });
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(fill).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps serving the stale value when the background refresh fails', async () => {
+    const fill = vi.fn().mockResolvedValueOnce({ v: 1 }).mockRejectedValueOnce(new Error('db down'));
+    await swr(fill);
+    vi.setSystemTime(T0 + 61_000);
+
+    expect(await swr(fill)).toEqual({ v: 1 });
+    await vi.waitFor(async () => expect(await redis.get('board:revalidate')).toBeNull());
+
+    expect(await revalidations('swr')).toEqual({ failed: 1 });
+    expect(fill).toHaveBeenCalledTimes(2);
+  });
+
+  it('fills synchronously once the entry has outlived the stale window', async () => {
+    const fill = vi.fn().mockResolvedValueOnce({ v: 1 }).mockResolvedValueOnce({ v: 2 });
+    redis.now = () => Date.now();
+    await swr(fill);
+    vi.setSystemTime(T0 + 361_000); // Redis has expired the entry
+
+    expect(await swr(fill)).toEqual({ v: 2 });
+    expect(await lookups('swr')).toEqual({ miss: 2 });
+  });
+
+  it('replaces a value written in the pre-SWR format', async () => {
+    await redis.set('board', JSON.stringify({ legacy: true }), 'EX', 60);
+    const fill = vi.fn().mockResolvedValue({ v: 1 });
+
+    expect(await swr(fill)).toEqual({ v: 1 });
+    expect(await swr(fill)).toEqual({ v: 1 });
+    expect(fill).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads entries precomputed with cacheSetSWR as fresh hits', async () => {
+    await cacheSetSWR('board', { v: 9 }, 60, 300);
+    const fill = vi.fn();
+
+    expect(await swr(fill)).toEqual({ v: 9 });
+    expect(fill).not.toHaveBeenCalled();
+    expect(await lookups('swr')).toEqual({ hit: 1 });
+  });
+
+  it('degrades to the fill when Redis is down', async () => {
+    redis.failWith = new Error('redis down');
+    const fill = vi.fn().mockResolvedValue({ v: 1 });
+
+    expect(await swr(fill)).toEqual({ v: 1 });
+    expect(await swr(fill)).toEqual({ v: 1 });
+    expect(fill).toHaveBeenCalledTimes(2);
   });
 });
