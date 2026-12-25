@@ -160,7 +160,7 @@ checks Postgres, Redis, Soroban RPC and the indexer and returns a top-level
 |---|---|---|
 | `pass` | 200 | Every dependency is healthy |
 | `degraded` | 200 | Serving, but a dependency is outside its healthy envelope; alert on it, do not restart |
-| `fail` | 503 | A dependency is down or timed out |
+| `fail` | 503 | A dependency is down or timed out (with `Retry-After`) |
 
 Redis is `degraded` when `PING` latency exceeds `HEALTH_REDIS_LATENCY_DEGRADED_MS`
 (default 250) or `used_memory / maxmemory` exceeds `HEALTH_REDIS_MEMORY_DEGRADED_RATIO`
@@ -379,6 +379,28 @@ waiting job is older than 10 minutes fires `CriticalQueueOldestJobTooOld`
 
 Admin-only endpoints under `/api/v1/admin/config`; see
 [`docs/MAINTENANCE_AND_CONFIG_AUDIT.md`](./docs/MAINTENANCE_AND_CONFIG_AUDIT.md).
+
+## Back-off: `Retry-After` on 429 and 503
+
+Every `429` and `503` response carries `Retry-After` (whole seconds, at least 1) so
+clients can back off correctly (issue #1921):
+
+| Response | `Retry-After` |
+|---|---|
+| `429` from the rate limiter | Seconds until the oldest request in the sliding window ages out |
+| `503` while a circuit breaker is open | Seconds until the breaker lets a call through again |
+| `503` maintenance mode | `60` |
+| Any other `429` / `503` (timeouts, unavailable upstreams, failing readiness probe) | `60` for 429, `30` for 503 |
+
+An error can supply its own estimate as `details.retryAfterSeconds`; the global
+error handler (`src/common/middleware/errorHandler.ts`, helper
+`src/common/utils/retryAfter.ts`) turns it into the header.
+
+## Dead-letter jobs
+
+Jobs that exhaust their retries are kept in `DeadLetterJob`. Admins can list,
+requeue and purge them under `/api/v1/admin/jobs/dead-letter`; see
+[`src/jobs/README.md`](./src/jobs/README.md#dead-letter-jobs).
 
 ## Contributing
 

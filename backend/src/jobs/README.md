@@ -50,6 +50,27 @@ failed.forEach(job => {
 });
 ```
 
+#### Admin API (issue #1928)
+
+Admin-only endpoints (access token with the `admin` role) to inspect, retry and clean up dead jobs:
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/v1/admin/jobs/dead-letter` | List, newest failure first. Filters: `queue`, `jobName`, `from`, `to` (ISO dates, on `failedAt`), `limit` (1–100, default 50), `offset` |
+| `POST /api/v1/admin/jobs/dead-letter/:id/requeue` | Requeue one job → `202 { data: { id, queue, jobName, jobId } }` |
+| `POST /api/v1/admin/jobs/dead-letter/requeue` | Body `{ "queue": "<name>" }`: requeue every dead job of that queue, oldest first, up to 1,000 per call → `202 { data: { queue, requeued, remaining } }` |
+| `DELETE /api/v1/admin/jobs/dead-letter?olderThanDays=N[&queue=<name>]` | Delete dead jobs that failed more than `N` days ago (`N` ≥ 1) → `200 { data: { purged, cutoff } }` |
+
+- A requeued job goes back on its original queue with its original name and data and a fresh set of
+  retry attempts, and its dead-letter row is removed. If it fails again it is dead-lettered again as a new row.
+- Requeued jobs use the BullMQ id `dlq-requeue-<deadLetterId>`, so requeuing the same row twice runs it once.
+- "Requeue all" only moves rows that existed when the call started, so a job that fails straight away is not
+  requeued in a loop. Call it again while `remaining` is above zero.
+- `webhook-delivery` rows are refused (`400`): they are dead-lettered with sanitized data (no URL, payload or
+  secret) and could only fail again. Use the webhook replay endpoint instead (see `docs/WEBHOOKS.md`).
+- Requeue and purge write an audit entry (`dead_letter:requeue`, `dead_letter:requeue_queue`,
+  `dead_letter:purge`) with the operator, input and outcome; listing is audited as `admin.dead_letter.list`.
+
 ### Queue depth and age metrics
 The jobs process exports, per queue, `tipz_queue_waiting_jobs` and `tipz_queue_oldest_waiting_job_age_seconds`
 (see `collectQueueDepthMetrics` in `queueFactory.ts`). Queues in `CRITICAL_QUEUES` (`subscription-charge`, `payout`,

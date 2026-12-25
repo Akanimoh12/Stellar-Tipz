@@ -17,12 +17,34 @@ const DEFAULT_CONFIG: RateLimitConfig = {
   keyPrefix: 'rl:',
 };
 
+/**
+ * Seconds until the oldest request in the sliding window ages out and frees a
+ * slot (issue #1921). Falls back to the full window if it cannot be read.
+ */
+async function secondsUntilSlotFrees(
+  key: string,
+  windowStart: number,
+  now: number,
+  windowMs: number,
+): Promise<number> {
+  try {
+    const [, oldestScore] = await redis.zrangebyscore(key, windowStart, now, 'WITHSCORES', 'LIMIT', 0, 1);
+    const oldest = Number(oldestScore);
+    if (Number.isFinite(oldest)) {
+      return Math.max(1, Math.ceil((oldest + windowMs - now) / 1000));
+    }
+  } catch (err) {
+    logger.warn({ err, key }, 'Rate limiter could not read window start; using full window for Retry-After');
+  }
+  return Math.ceil(windowMs / 1000);
+}
+
 export function createRateLimiter(config: Partial<RateLimitConfig> = {}) {
   const finalConfig = { ...DEFAULT_CONFIG, ...config };
 
   return async (req: Request, res: Response, next: NextFunction) => {
     const now = Date.now();
-    const setRateLimitHeaders = (count: number) => {
+    const setRateLimitHeaders = (count = 0) => {
       res.set('RateLimit-Limit', String(finalConfig.maxRequests));
       res.set('RateLimit-Remaining', String(Math.max(0, finalConfig.maxRequests - count - 1)));
       res.set('RateLimit-Reset', String(Math.ceil((now + finalConfig.windowMs) / 1000)));
@@ -59,8 +81,9 @@ export function createRateLimiter(config: Partial<RateLimitConfig> = {}) {
       setRateLimitHeaders(count);
 
       if (count >= finalConfig.maxRequests) {
-        logger.warn({ subject, count, limit: finalConfig.maxRequests }, 'Rate limit exceeded');
-        return next(new TooManyRequestsError('Rate limit exceeded'));
+        const retryAfterSeconds = await secondsUntilSlotFrees(key, windowStart, now, finalConfig.windowMs);
+        logger.warn({ subject, count, limit: finalConfig.maxRequests, retryAfterSeconds }, 'Rate limit exceeded');
+        return next(new TooManyRequestsError('Rate limit exceeded', { retryAfterSeconds }));
       }
 
       await redis.zadd(key, now, `${now}-${Math.random()}`);

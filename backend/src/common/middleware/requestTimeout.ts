@@ -2,7 +2,7 @@ import type { NextFunction, Request, Response } from "express";
 import { config } from "../../config/index.js";
 import { logger } from "../utils/logger.js";
 import { patchRequestContext } from "./requestContext.js";
-import { patchRequestContext } from "./requestContext.js";
+import { DEFAULT_RETRY_AFTER_SECONDS, setRetryAfter } from "../utils/retryAfter.js";
 
 /**
  * Request timeout + client-disconnect AbortSignal middleware (issue #090).
@@ -48,6 +48,7 @@ export function requestTimeoutAndSignal(req: Request, res: Response, next: NextF
     logger.warn({ path: req.path, method: req.method, timeoutMs }, "Request timed out — returning 503");
     controller.abort(new DOMException("Request timeout", "TimeoutError"));
     if (!res.headersSent) {
+      setRetryAfter(res, DEFAULT_RETRY_AFTER_SECONDS[503]);
       res.status(503).json({
         error: {
           code: "REQUEST_TIMEOUT",

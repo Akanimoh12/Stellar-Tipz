@@ -1,9 +1,16 @@
 import { prisma } from '../../db/prisma.js';
 import { config } from '../../config/index.js';
-import { cacheGetJSON, cacheSetJSON } from '../../common/utils/cache.js';
+import { getOrFillSWR } from '../../common/utils/cache.js';
 import type { PlatformStatsResponse } from './stats.types.js';
 
-const PLATFORM_STATS_CACHE_KEY = 'stats:platform';
+/** Redis key shared with the platform-stats refresh job. */
+export const PLATFORM_STATS_CACHE_KEY = 'stats:platform';
+
+/**
+ * How long platform stats may be served stale, past their TTL, while one caller
+ * recomputes them in the background (stale-while-revalidate, issue #1926).
+ */
+export const PLATFORM_STATS_STALE_SECONDS = 600;
 
 /** Creators are "active" if they have received at least one confirmed tip and are not excluded. */
 function activeCreatorWhere() {
@@ -50,18 +57,21 @@ export async function computePlatformStats(now = new Date()): Promise<PlatformSt
 }
 
 /**
- * Returns platform stats from cache (precomputed by the stats job). If the cache
+ * Returns platform stats from cache (precomputed by the stats job). Once the
+ * cached stats expire they are still served while a single caller recomputes
+ * them in the background, so expiry never stampedes the database. If the cache
  * is cold it computes once and caches. If the source is unavailable it returns
  * null fields with `stale: true` — never fabricated numbers.
  */
 export async function getPlatformStats(): Promise<PlatformStatsResponse> {
-  const cached = await cacheGetJSON<PlatformStatsResponse>(PLATFORM_STATS_CACHE_KEY);
-  if (cached) return cached;
-
   try {
-    const computed = await computePlatformStats();
-    await cacheSetJSON(PLATFORM_STATS_CACHE_KEY, computed, config.platformStats.cacheTtlSeconds);
-    return computed;
+    return await getOrFillSWR({
+      cache: 'platform_stats',
+      key: PLATFORM_STATS_CACHE_KEY,
+      ttlSeconds: config.platformStats.cacheTtlSeconds,
+      staleSeconds: PLATFORM_STATS_STALE_SECONDS,
+      fill: () => computePlatformStats(),
+    });
   } catch {
     return {
       totalTips: null,

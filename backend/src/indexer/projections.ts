@@ -16,6 +16,7 @@ import {
   projectSubscriptionCreated,
 } from './projections/subscription.js';
 import { projectCreditScoreUpdated } from './projections/credit.js';
+import { CONFIG_EVENT_TOPICS, projectAdminConfigEvent } from './projections/admin.js';
 import { projectionTracer } from './projections/index.js';
 
 /** Run one projection with a duration metric and a `projection:<topic>` span. */
@@ -50,6 +51,8 @@ const PROJECTIONS: Record<string, ProjectionHandler> = {
   sub_exec: projectSubscriptionCharged,
   sub_cancel: projectSubscriptionCancelled,
   credit_updated: projectCreditScoreUpdated,
+  // Admin config events invalidate the cached contract config (issue #1920).
+  ...Object.fromEntries([...CONFIG_EVENT_TOPICS].map((topic) => [topic, projectAdminConfigEvent])),
 };
 
 /**

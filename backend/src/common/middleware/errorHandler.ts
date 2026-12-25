@@ -1,7 +1,8 @@
 import type { NextFunction, Request, Response } from 'express';
 import { ZodError } from 'zod';
-import { AppError, TooManyRequestsError } from '../errors/AppError.js';
+import { AppError } from '../errors/AppError.js';
 import { logger } from '../utils/logger.js';
+import { applyRetryAfter } from '../utils/retryAfter.js';
 
 /** Stringifies the correlation id set by the requestId middleware, if present. */
 function requestIdOf(req: Request): string | undefined {
@@ -47,6 +48,7 @@ export function errorHandler(
 
   // TimeoutError from AbortSignal.timeout (upstream) mapped to 503/504? unify to 503 REQUEST_TIMEOUT
   if (err instanceof DOMException && err.name === 'TimeoutError') {
+    applyRetryAfter(res, 503, err);
     res.status(503).json({
       error: { code: 'REQUEST_TIMEOUT', message: err.message || 'Upstream request timed out', requestId },
     });
@@ -58,6 +60,7 @@ export function errorHandler(
     // If request was aborted by server timeout, upstream already responded 503; avoid double response
     if ((req as unknown as { signal?: AbortSignal })?.signal?.aborted) {
       // If client disconnected, log and return 503 with cancellation code
+      applyRetryAfter(res, 503, err);
       res.status(503).json({
         error: { code: 'REQUEST_CANCELLED', message: 'Request cancelled', requestId },
       });
@@ -76,14 +79,9 @@ export function errorHandler(
     });
     return;
   }
-  if (err instanceof TooManyRequestsError) {
-    const retryAfter = (err.details as { retryAfterSeconds?: number } | undefined)
-      ?.retryAfterSeconds;
-    if (typeof retryAfter === 'number' && Number.isFinite(retryAfter)) {
-      res.set('Retry-After', String(Math.max(1, Math.ceil(retryAfter))));
-    }
-  }
   if (err instanceof AppError) {
+    // Every 429 and 503 tells the client when to retry (issue #1921).
+    applyRetryAfter(res, err.statusCode, err);
     res.status(err.statusCode).json({
       error: { code: err.code, message: err.message, details: err.details, requestId },
     });

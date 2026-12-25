@@ -80,7 +80,9 @@ export class CircuitBreaker {
         const message = this.name === "X API"
           ? "X API circuit breaker is open - too many failures"
           : `${this.name} circuit breaker is open - too many failures`;
-        throw new ServiceUnavailableError(message);
+        // Tell clients when the breaker will next let a call through (issue #1921).
+        const retryAfterSeconds = Math.max(1, Math.ceil((this.resetTimeoutMs - elapsed) / 1000));
+        throw new ServiceUnavailableError(message, { retryAfterSeconds });
       }
     }
 

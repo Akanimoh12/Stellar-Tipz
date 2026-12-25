@@ -87,7 +87,14 @@ export {
   scheduleXMetricsRefresh,
 } from './xMetricsRefresh.worker.js';
 
-export { recordDeadLetter, attachDeadLetterHandler, listDeadLetterJobs } from './deadLetter.js';
+export {
+  recordDeadLetter,
+  attachDeadLetterHandler,
+  listDeadLetterJobs,
+  requeueDeadLetterJob,
+  requeueDeadLetterJobs,
+  purgeDeadLetterJobs,
+} from './deadLetter.js';
 
 export {
   AUTH_CHALLENGE_CLEANUP_QUEUE,

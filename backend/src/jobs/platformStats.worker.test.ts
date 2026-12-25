@@ -4,7 +4,7 @@ const {
   mockTipCount,
   mockTipAggregate,
   mockUserCount,
-  mockCacheSetJSON,
+  mockCacheSetSWR,
   mockScheduleRepeatable,
   mockAttachDeadLetterHandler,
   mockLoggerInfo,
@@ -15,7 +15,7 @@ const {
   mockTipCount: vi.fn(),
   mockTipAggregate: vi.fn(),
   mockUserCount: vi.fn(),
-  mockCacheSetJSON: vi.fn(),
+  mockCacheSetSWR: vi.fn(),
   mockScheduleRepeatable: vi.fn(),
   mockAttachDeadLetterHandler: vi.fn(),
   mockLoggerInfo: vi.fn(),
@@ -37,8 +37,7 @@ vi.mock('../db/prisma.js', () => ({
 }));
 
 vi.mock('../common/utils/cache.js', () => ({
-  cacheSetJSON: mockCacheSetJSON,
-  cacheGetJSON: vi.fn(),
+  cacheSetSWR: mockCacheSetSWR,
 }));
 
 vi.mock('../common/utils/logger.js', () => ({
@@ -88,13 +87,14 @@ import {
   schedulePlatformStats,
 } from './platformStats.worker.js';
 import { config } from '../config/index.js';
+import { PLATFORM_STATS_STALE_SECONDS } from '../modules/stats/stats.service.js';
 
 describe('platformStats.worker (issue #1634)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     processors.length = 0;
     failedHandlers.length = 0;
-    mockCacheSetJSON.mockResolvedValue(undefined);
+    mockCacheSetSWR.mockResolvedValue(undefined);
   });
 
   describe('refreshPlatformStats — aggregation correctness', () => {
@@ -126,10 +126,11 @@ describe('platformStats.worker (issue #1634)', () => {
         },
       });
 
-      expect(mockCacheSetJSON).toHaveBeenCalledTimes(1);
-      const [cacheKey, payload, ttl] = mockCacheSetJSON.mock.calls[0];
+      expect(mockCacheSetSWR).toHaveBeenCalledTimes(1);
+      const [cacheKey, payload, ttl, staleSeconds] = mockCacheSetSWR.mock.calls[0];
       expect(cacheKey).toBe('stats:platform');
       expect(ttl).toBe(config.platformStats.cacheTtlSeconds);
+      expect(staleSeconds).toBe(PLATFORM_STATS_STALE_SECONDS);
       expect(payload).toMatchObject({
         totalTips: 150,
         totalVolumeStroops: '980000000',
@@ -156,8 +157,8 @@ describe('platformStats.worker (issue #1634)', () => {
 
       await refreshPlatformStats();
 
-      expect(mockCacheSetJSON).toHaveBeenCalledTimes(1);
-      const [cacheKey, payload] = mockCacheSetJSON.mock.calls[0];
+      expect(mockCacheSetSWR).toHaveBeenCalledTimes(1);
+      const [cacheKey, payload] = mockCacheSetSWR.mock.calls[0];
       expect(cacheKey).toBe('stats:platform');
       expect(payload).toMatchObject({
         totalTips: 0,
@@ -190,7 +191,7 @@ describe('platformStats.worker (issue #1634)', () => {
 
       await processors[0]({ id: 'job-1', name: 'refresh' });
 
-      expect(mockCacheSetJSON).toHaveBeenCalledWith(
+      expect(mockCacheSetSWR).toHaveBeenCalledWith(
         'stats:platform',
         expect.objectContaining({
           totalTips: 12,
@@ -199,6 +200,7 @@ describe('platformStats.worker (issue #1634)', () => {
           activity24h: { tips: 4, volumeStroops: '10000' },
         }),
         config.platformStats.cacheTtlSeconds,
+        PLATFORM_STATS_STALE_SECONDS,
       );
     });
 
